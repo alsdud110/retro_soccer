@@ -1,0 +1,39 @@
+{
+  "_doc": "POC_CORE_SPEC v1.1 [시험값]. 값 변경은 커밋으로 남긴다.",
+  "version": 1,
+  "input": {
+    "combo_window_ms": 50,
+    "combo_requires_overlap": false,
+    "action_lockout_ms": 100,
+    "kick_action_ms": 200,
+    "onetwo_window_ms": 250,
+    "hold_min_ms": 80,
+    "hold_max_ms": 600,
+    "dash_double_window_ms": 250,
+    "curve_window_ms": 200,
+    "curve_accel": 6.0,
+    "curve_duration_ms": 700
+  },
+  "ball": {
+    "radius": 0.11,
+    "gravity_scale": 1.0,
+    "air_drag": 0.05,
+    "restitution": 0.55,
+    "bounce_friction": 0.85,
+    "roll_threshold": 0.8,
+    "roll_decel": 3.0,
+    "lift_threshold": 0.1,
+    "stop_speed": 0.05,
+    "penetration_eps": 0.000001,
+    "max_substeps": 12
+  },
+  "kick": {
+    "hold_affects_power": false,
+    "shoot": { "speed": 24.0, "theta_low_deg": 3.0, "theta_high_deg": 22.0 },
+    "pass":  { "speed": 14.0, "theta_low_deg": 1.0, "theta_high_deg": 30.0 },
+    "long":  { "speed": 22.0, "theta_low_deg": 15.0, "theta_high_deg": 40.0 }
+  },
+  "ui": {
+    "show_charge_meter": false
+  }
+}

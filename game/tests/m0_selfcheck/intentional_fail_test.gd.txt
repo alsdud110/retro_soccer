@@ -1,0 +1,6 @@
+# M0 의도적 실패 시험: 이 시험은 반드시 실패해야 한다.
+extends GdUnitTestSuite
+
+
+func test_must_fail() -> void:
+	assert_int(1 + 1).is_equal(3)

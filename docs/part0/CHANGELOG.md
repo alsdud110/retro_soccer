@@ -1,5 +1,10 @@
 # CHANGELOG — docs/part0
 
+## 0.9 — 2026-12-15 (PART 1 M0 착수·완료 보고)
+기획 단계 종료(G-01, Codex 한정 재검수 PASS: `review/CODEX_LIMITED_REVIEW_C02_C05_20261215.md`). 이후 개발 기록은 `../part1/evidence/Mx.md`에 남기고, 이 CHANGELOG에는 마일스톤 단위로만 적는다.
+- M0: Git 기준 커밋, Godot 4.8 stable, gdUnit4 v6.2.3, `tuning.json`, PC 실행, Android 디버그 APK(에뮬레이터 설치 확인, 실기기 대기), Game Studios 선별 도입. 상세 `../part1/evidence/M0.md`.
+
+
 ## 0.8 — 2026-12-15 (Codex 최종 재검수 C02·C05 재수정, 마지막 기획 수정)
 Codex 최종 재검수(CONDITIONAL PASS — C02 UNRESOLVED, C05 REGRESSION) 대응. 두 항목만 수정. **문서 반영이며 구현 검증은 M1.** 코드·게임 프로젝트 생성 없음.
 
