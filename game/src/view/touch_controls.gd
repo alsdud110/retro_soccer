@@ -9,8 +9,13 @@ signal scheme_changed(scheme_b: bool)
 const STICK_RADIUS: float = 90.0
 const BTN_RADIUS: float = 62.0
 const SLOT_RADIUS: float = 40.0
+const PIXEL := preload("res://assets/third_party/fonts/PressStart2P-Regular.ttf")
+const BOLD := preload("res://assets/third_party/fonts/RussoOne-Regular.ttf")
+const ATTACK_ROLES := {1: "SHOOT", 2: "PASS", 4: "LOB"}
+const DEFENSE_ROLES := {1: "SLIDE", 2: "CHARGE", 4: "SWITCH"}
 
 var scheme_b: bool = false
+var attacking: bool = true
 var collector: InputCollector
 
 var _stick_finger: int = -1
@@ -99,32 +104,43 @@ func _update_stick() -> void:
 
 
 func _draw() -> void:
+	var pix: Font = PIXEL
+	var bold: Font = BOLD
 	# 스틱
-	if _stick_finger >= 0:
-		draw_circle(_stick_origin, STICK_RADIUS, Color(1, 1, 1, 0.12))
-		draw_arc(_stick_origin, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.5), 3.0)
-		var knob := _stick_origin + collector.touch_move * STICK_RADIUS
-		draw_circle(knob, 34, Color(1, 1, 1, 0.45))
-	else:
-		var hint := Vector2(170, size.y - 170)
-		draw_arc(hint, STICK_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.18), 2.0)
+	var base := _stick_origin if _stick_finger >= 0 else Vector2(170, size.y - 170)
+	draw_circle(base, STICK_RADIUS, Color(0, 0, 0, 0.22))
+	draw_arc(base, STICK_RADIUS, 0, TAU, 64, Color(1, 1, 1, 0.55 if _stick_finger >= 0 else 0.25), 4.0)
+	for i in 8:
+		var a := i * TAU / 8.0
+		draw_circle(base + Vector2(cos(a), sin(a)) * (STICK_RADIUS - 14), 3.0, Color(1, 1, 1, 0.3))
+	var knob := base + collector.touch_move * STICK_RADIUS
+	draw_circle(knob, 38, Color(0.08, 0.1, 0.2, 0.75))
+	draw_circle(knob, 34, Color(0.85, 0.87, 0.95, 0.85 if _stick_finger >= 0 else 0.45))
+	draw_circle(knob + Vector2(-8, -10), 12, Color(1, 1, 1, 0.35))
 	# 버튼
-	var colors := {InputFrame.A: Color(0.95, 0.3, 0.3), InputFrame.B: Color(0.3, 0.6, 0.95), InputFrame.C: Color(0.95, 0.8, 0.25)}
+	var colors := {InputFrame.A: Color(0.92, 0.22, 0.2), InputFrame.B: Color(0.2, 0.5, 0.95), InputFrame.C: Color(0.98, 0.75, 0.12)}
 	var labels := {InputFrame.A: "A", InputFrame.B: "B", InputFrame.C: "C"}
-	var font := get_theme_default_font()
+	var roles: Dictionary = ATTACK_ROLES if attacking else DEFENSE_ROLES
 	var btns := _button_centers()
 	for b in btns.keys():
 		var held: bool = _button_fingers.values().has(b) or (collector != null and collector.is_down(int(b)))
 		var c: Color = colors[b]
-		draw_circle(btns[b], BTN_RADIUS, Color(c, 0.75 if held else 0.38))
-		draw_arc(btns[b], BTN_RADIUS, 0, TAU, 48, Color(1, 1, 1, 0.7), 3.0)
-		draw_string(font, btns[b] + Vector2(-13, 15), labels[b], HORIZONTAL_ALIGNMENT_CENTER, -1, 40, Color.WHITE)
+		var ctr: Vector2 = btns[b] + (Vector2(0, 4) if held else Vector2.ZERO)
+		if not held:
+			draw_circle(btns[b] + Vector2(0, 7), BTN_RADIUS, Color(0, 0, 0, 0.35))
+		draw_circle(ctr, BTN_RADIUS, Color(c.darkened(0.35), 0.9))
+		draw_circle(ctr, BTN_RADIUS - 6, Color(c.lightened(0.15) if held else c, 0.88))
+		draw_circle(ctr + Vector2(-14, -18), BTN_RADIUS * 0.42, Color(1, 1, 1, 0.22))
+		draw_arc(ctr, BTN_RADIUS, 0, TAU, 64, Color(1, 1, 1, 0.8), 3.0)
+		draw_string(bold, ctr + Vector2(-60, 14), labels[b], HORIZONTAL_ALIGNMENT_CENTER, 120, 44, Color.WHITE)
+		draw_string(pix, ctr + Vector2(-70, BTN_RADIUS + 22), roles[b], HORIZONTAL_ALIGNMENT_CENTER, 140, 12, Color(1, 1, 1, 0.9))
 	if scheme_b:
 		var slots := _slot_centers()
 		for m in slots.keys():
-			draw_circle(slots[m], SLOT_RADIUS, Color(0.6, 0.3, 0.9, 0.55))
-			draw_arc(slots[m], SLOT_RADIUS, 0, TAU, 40, Color(1, 1, 1, 0.7), 2.0)
-			draw_string(font, slots[m] + Vector2(-26, 8), _slot_names[m], HORIZONTAL_ALIGNMENT_CENTER, 52, 22, Color.WHITE)
+			draw_circle(slots[m], SLOT_RADIUS, Color(0.35, 0.12, 0.55, 0.85))
+			draw_circle(slots[m], SLOT_RADIUS - 5, Color(0.62, 0.3, 0.95, 0.85))
+			draw_arc(slots[m], SLOT_RADIUS, 0, TAU, 40, Color(1, 0.85, 0.3, 0.9), 2.5)
+			draw_string(pix, slots[m] + Vector2(-40, 6), _slot_names[m], HORIZONTAL_ALIGNMENT_CENTER, 80, 13, Color.WHITE)
 
 
 func _process(_delta: float) -> void:
