@@ -30,15 +30,15 @@ var cam: Camera3D
 var wide: bool = false
 var team_size: int = 11
 var attract: bool = true          ## 타이틀 뒤 AI 대 AI 시연
-var settings: Dictionary = {"cam": "NORMAL", "ctrl": "A", "btn": 100, "gfx": "MID", "fps": false}
+var settings: Dictionary = {"cam": "NORMAL", "ctrl": "A", "btn": 100, "gfx": "MID", "sound": true, "fps": false}
 
 var _world: Node3D
 var _models: Array[PlayerModel] = []
 var _ball: MeshInstance3D
 var _ball_mat: ShaderMaterial
 var _ball_shadow: MeshInstance3D
-var _cursor: Label3D
-var _target: Label3D
+var _cursor: Sprite3D
+var _target: Sprite3D
 var _cam_pos := Vector3(0, 11, 20)
 var _cam_look := Vector3.ZERO
 var _shake: float = 0.0
@@ -85,6 +85,8 @@ func _ready() -> void:
 	hud.build(teams)
 	hud.apply_settings(settings)
 	hud.set_dev(_args.has("--dev"))
+	if _args.has("--open-settings"):
+		hud._settings.visible = true
 	hud.again_pressed.connect(func() -> void: _start(team_size, false))
 	hud.start_pressed.connect(func(n: int) -> void: _start(n, false))
 	hud.settings_changed.connect(_on_setting)
@@ -146,6 +148,8 @@ func _load_settings() -> void:
 	if cf.load(SETTINGS_PATH) == OK:
 		for k in settings.keys():
 			settings[k] = cf.get_value("game", k, settings[k])
+	if not ["A", "B", "C", "WIDE"].has(str(settings["cam"])):
+		settings["cam"] = "B"
 	for a in _args:
 		if a.begins_with("--gfx="):
 			settings["gfx"] = a.trim_prefix("--gfx=").to_upper()
@@ -169,6 +173,7 @@ func _on_setting(key: String, value: Variant) -> void:
 ## 그래픽 품질: 3D 해상도·그림자·글로우. UI(2D)는 항상 원해상도.
 func _apply_all_settings() -> void:
 	wide = settings["cam"] == "WIDE"
+	AudioServer.set_bus_mute(0, not bool(settings["sound"]))
 	if CAM_PRESETS.has(settings["cam"]) and not wide:
 		cam_preset = settings["cam"]
 	if touch != null:
@@ -450,23 +455,23 @@ func _build_actors() -> void:
 	_ball_shadow.material_override = shm
 	_ball_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_world.add_child(_ball_shadow)
-	_cursor = _arrow(Color(1, 0.92, 0.2), 96)
-	_target = _arrow(Color(1, 1, 1, 0.85), 64)
+	_cursor = _marker(preload("res://assets/ui/part2/marker_player.png"), 0.0045)
+	_target = _marker(preload("res://assets/ui/part2/marker_ai.png"), 0.0032)
 
 
-func _arrow(c: Color, size: int) -> Label3D:
-	var l := Label3D.new()
-	l.text = "▼"
-	l.font_size = size
-	l.pixel_size = 0.006
-	l.modulate = c
-	l.outline_size = 14
-	l.outline_modulate = Color(0, 0, 0, 0.8)
-	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	l.no_depth_test = true
-	l.render_priority = 10
-	_world.add_child(l)
-	return l
+## 선수 머리 위 마커(시안 이미지). 화면을 향하고 항상 위에 그린다.
+func _marker(tex: Texture2D, px: float) -> Sprite3D:
+	var s := Sprite3D.new()
+	s.texture = tex
+	s.pixel_size = px
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.no_depth_test = true
+	s.render_priority = 10
+	s.shaded = false
+	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	_world.add_child(s)
+	return s
 
 
 # ---------------- 렌더 ----------------

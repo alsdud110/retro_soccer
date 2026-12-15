@@ -13,6 +13,13 @@ const RIM := Color(0.85, 0.7, 0.32, 0.85)
 const SLOT_RADIUS: float = 40.0
 const PIXEL := preload("res://assets/third_party/fonts/PressStart2P-Regular.ttf")
 const BOLD := preload("res://assets/third_party/fonts/RussoOne-Regular.ttf")
+const UI := "res://assets/ui/part2/"
+const TEX_BTN := {1: preload(UI + "btn_a_blank.png"), 2: preload(UI + "btn_b_blank.png"), 4: preload(UI + "btn_c_blank.png")}
+const TEX_BTN_PRESS := {1: preload(UI + "btn_a_press_blank.png"), 2: preload(UI + "btn_b_press_blank.png"), 4: preload(UI + "btn_c_press_blank.png")}
+const TEX_JOY_BASE := preload(UI + "joy_base.png")
+const TEX_JOY_STICK := preload(UI + "joy_stick.png")
+## 이미지 안에서 바깥 테두리가 차지하는 비율(256px 중 지름 약 250px)
+const IMG_FILL: float = 0.98
 const ATTACK_ROLES := {1: "SHOOT", 2: "PASS", 4: "LOB"}
 const DEFENSE_ROLES := {1: "SLIDE", 2: "CHARGE", 4: "SWITCH"}
 
@@ -150,15 +157,11 @@ func _draw() -> void:
 	# 스틱: 버튼과 같은 베젤 + 캡 스타일
 	var base := _stick_origin if _stick_finger >= 0 else Vector2(165, size.y - 165)
 	var active := _stick_finger >= 0
-	draw_circle(base, STICK_RADIUS + 7, Color(BEZEL, 0.55 if active else 0.38))
-	draw_arc(base, STICK_RADIUS + 7, 0, TAU, 72, Color(RIM, 0.75 if active else 0.45), 2.0, true)
-	for i in 8:
-		var a := i * TAU / 8.0
-		draw_line(base + Vector2(cos(a), sin(a)) * (STICK_RADIUS - 12), base + Vector2(cos(a), sin(a)) * (STICK_RADIUS - 2), Color(RIM, 0.5), 2.0, true)
+	var br := (STICK_RADIUS + 8.0) / IMG_FILL
+	draw_texture_rect(TEX_JOY_BASE, Rect2(base - Vector2(br, br), Vector2(br, br) * 2.0), false, Color(1, 1, 1, 0.9 if active else 0.6))
 	var knob := base + collector.touch_move * STICK_RADIUS
-	_ring(knob, 34)
-	_cap(knob, 34, Color(0.78, 0.8, 0.86), active)
-	draw_circle(knob, 12, Color(0.6, 0.62, 0.7))
+	var kr := 40.0 / IMG_FILL
+	draw_texture_rect(TEX_JOY_STICK, Rect2(knob - Vector2(kr, kr), Vector2(kr, kr) * 2.0), false, Color(1, 1, 1, 1.0 if active else 0.75))
 	# 버튼
 	var colors := {InputFrame.A: Color(0.82, 0.2, 0.2), InputFrame.B: Color(0.18, 0.42, 0.85), InputFrame.C: Color(0.9, 0.68, 0.12)}
 	var labels := {InputFrame.A: "A", InputFrame.B: "B", InputFrame.C: "C"}
@@ -170,13 +173,20 @@ func _draw() -> void:
 	for b in btns.keys():
 		var held: bool = (held_mask & int(b)) != 0 or (collector != null and collector.is_down(int(b)))
 		var ctr: Vector2 = btns[b] + (Vector2(0, 3) if held else Vector2.ZERO)
-		_ring(btns[b], BTN_RADIUS)
-		_cap(ctr, BTN_RADIUS, colors[b], held)
+		var tr := (BTN_RADIUS + 7.0) / IMG_FILL
+		var tex: Texture2D = TEX_BTN_PRESS[int(b)] if held else TEX_BTN[int(b)]
+		draw_texture_rect(tex, Rect2(btns[b] - Vector2(tr, tr), Vector2(tr, tr) * 2.0), false)
+		ctr = btns[b] + (Vector2(0, 2) if held else Vector2.ZERO)
 		var fs := int(40 * btn_scale)
 		# 글자와 역할을 버튼 안에 함께(버튼끼리 라벨이 겹치지 않게)
-		draw_string(bold, ctr + Vector2(-60, fs * 0.2), labels[b], HORIZONTAL_ALIGNMENT_CENTER, 120, fs, Color(1, 1, 1, 0.95))
-		var rs := maxi(8, int(10 * btn_scale))
-		draw_string(pix, ctr + Vector2(-60, BTN_RADIUS * 0.58), roles[b], HORIZONTAL_ALIGNMENT_CENTER, 120, rs, Color(1, 1, 1, 0.85))
+		# 원본 시안처럼 굵은 글자 + 역할(동적 라벨), 가벼운 그림자
+		var lp := ctr + Vector2(-60, fs * 0.22)
+		draw_string(bold, lp + Vector2(1, 2), labels[b], HORIZONTAL_ALIGNMENT_CENTER, 120, fs, Color(0, 0, 0, 0.35))
+		draw_string(bold, lp, labels[b], HORIZONTAL_ALIGNMENT_CENTER, 120, fs, Color(1, 1, 1, 0.97))
+		var rs := role_font_size(btn_scale)
+		var rp := ctr + Vector2(-60, BTN_RADIUS * 0.6)
+		draw_string(bold, rp + Vector2(1, 1), roles[b], HORIZONTAL_ALIGNMENT_CENTER, 120, rs, Color(0, 0, 0, 0.35))
+		draw_string(bold, rp, roles[b], HORIZONTAL_ALIGNMENT_CENTER, 120, rs, Color(1, 1, 1, 0.95))
 	if scheme_b:
 		var slots := _slot_centers()
 		for m in slots.keys():
@@ -193,13 +203,19 @@ func _process(_delta: float) -> void:
 ## 버튼 안 역할 글자가 원 안에 들어가는지(잘림 검사). 글자 폭 < 그 높이에서의 원 현의 길이.
 static func role_labels_fit(scale: float) -> bool:
 	var r := BTN_RADIUS_BASE * scale
-	var rs := maxi(8, int(10 * scale))
-	var y := r * 0.58
-	var chord := 2.0 * sqrt(maxf(r * r - y * y, 0.0)) - 8.0
-	var f: Font = PIXEL
+	var rs := role_font_size(scale)
+	# 버튼 면(테두리 안쪽, 반지름의 약 0.85) 안에서 글자 아랫선 높이의 현
+	var face := r * 0.85
+	var y := r * 0.6
+	var chord := 2.0 * sqrt(maxf(face * face - y * y, 0.0)) - 6.0
+	var f: Font = BOLD
 	for roles in [ATTACK_ROLES, DEFENSE_ROLES]:
 		for k in roles.keys():
 			var w := f.get_string_size(roles[k], HORIZONTAL_ALIGNMENT_LEFT, -1, rs).x
 			if w > chord:
 				return false
 	return true
+
+
+static func role_font_size(scale: float) -> int:
+	return maxi(10, int(15 * scale))

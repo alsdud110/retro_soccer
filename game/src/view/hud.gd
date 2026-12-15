@@ -12,6 +12,14 @@ const BOLD := preload("res://assets/third_party/fonts/RussoOne-Regular.ttf")
 const NAVY := Color(0.04, 0.06, 0.16, 0.9)
 const GOLD := Color(0.95, 0.78, 0.2)
 const CREAM := Color(0.97, 0.94, 0.86)
+const UI := "res://assets/ui/part2/"
+const TEX_SCORE := preload(UI + "scoreboard_frame.png")
+const TEX_BANNER := preload(UI + "banner_frame.png")
+const TEX_PAUSE := preload(UI + "pause.png")
+const TEX_PAUSE_P := preload(UI + "pause_press.png")
+const ICONS := {"cam": preload(UI + "icon_camera.png"), "ctrl": preload(UI + "icon_control.png"), "btn": preload(UI + "icon_control.png"), "gfx": preload(UI + "icon_graphic.png"), "sound": preload(UI + "icon_sound.png"), "fps": preload(UI + "icon_setting.png")}
+const TEX_CLOSE := preload(UI + "icon_close.png")
+const TEX_SETTING := preload(UI + "icon_setting.png")
 
 var _score: Array[Label] = []
 var _clock: Label
@@ -35,12 +43,12 @@ var radar: Radar
 var info: Label
 var root: Control
 var radar_enabled: bool = true
-var _board: PanelContainer
-var _gear: Button
+var _board: Control
+var _gear: TextureButton
 var _dev: bool = false
 var _dev_taps: int = 0
 var _dev_row: Control
-var settings: Dictionary = {"cam": "NORMAL", "ctrl": "A", "btn": 100, "gfx": "MID", "fps": false}
+var settings: Dictionary = {"cam": "NORMAL", "ctrl": "A", "btn": 100, "gfx": "MID", "sound": true, "fps": false}
 
 
 func _label(font: Font, size: int, color: Color = Color.WHITE, outline: int = 6) -> Label:
@@ -94,11 +102,17 @@ func build(teams: Array) -> void:
 	root.add_child(_banner)
 	_build_cutin()
 	# 설정(톱니) 버튼: 작게 우상단
-	var gear := _button("II", 13)
+	var gear := TextureButton.new()
 	_gear = gear
-	gear.custom_minimum_size = Vector2(64, 52)
+	gear.texture_normal = TEX_PAUSE
+	gear.texture_pressed = TEX_PAUSE_P
+	gear.ignore_texture_size = true
+	gear.stretch_mode = TextureButton.STRETCH_SCALE
+	gear.size = Vector2(60, 60)
+	gear.custom_minimum_size = Vector2(60, 60)
+	gear.focus_mode = Control.FOCUS_NONE
 	gear.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	gear.position = Vector2(-80, 12)
+	gear.position = Vector2(-74, 10)
 	gear.pressed.connect(func() -> void: _settings.visible = not _settings.visible)
 	root.add_child(gear)
 	info = _label(PIXEL, 10, Color(1, 1, 1, 0.85), 3)
@@ -111,20 +125,29 @@ func build(teams: Array) -> void:
 	root.move_child(_settings, root.get_child_count() - 1)
 
 
+## 점수판: 시안 프레임(1040x160) 위에 동적 글자. 왼쪽 = 팀·점수, 오른쪽 상자 = 시계.
 func _build_scoreboard(teams: Array) -> void:
-	var board := PanelContainer.new()
-	_board = board
-	board.add_theme_stylebox_override("panel", panel_style(NAVY, GOLD, 3, 4))
+	var k := 0.38
+	var board := TextureRect.new()
+	board.texture = TEX_SCORE
+	board.stretch_mode = TextureRect.STRETCH_SCALE
+	board.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	board.size = Vector2(1040, 160) * k
 	board.position = Vector2(14, 12)
 	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(board)
+	_board = board
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.position = Vector2(22, 14) * k
+	row.size = Vector2(690, 132) * k
 	board.add_child(row)
 	for i in 2:
 		var t: Dictionary = teams[i]
 		var chip := ColorRect.new()
-		chip.custom_minimum_size = Vector2(12, 22)
+		chip.custom_minimum_size = Vector2(10, 24)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		chip.color = t["kit"]["shirt"]
 		var code := _label(PIXEL, 17, CREAM, 4)
 		code.text = t["code"]
@@ -142,23 +165,34 @@ func _build_scoreboard(teams: Array) -> void:
 			row.add_child(sc)
 			row.add_child(code)
 			row.add_child(chip)
-	var clock_box := PanelContainer.new()
-	clock_box.add_theme_stylebox_override("panel", panel_style(Color(0, 0, 0, 0.85), GOLD, 2, 3))
-	clock_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(clock_box)
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 2)
-	clock_box.add_child(cv)
+	cv.add_theme_constant_override("separation", 0)
+	cv.alignment = BoxContainer.ALIGNMENT_CENTER
+	cv.position = Vector2(768, 22) * k
+	cv.size = Vector2(246, 114) * k
+	board.add_child(cv)
 	_clock = _label(PIXEL, 17, Color(0.45, 1.0, 0.5), 2)
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cv.add_child(_clock)
 	_period = _label(PIXEL, 8, Color(1, 0.65, 0.3), 2)
+	_period.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	cv.add_child(_period)
 
 
 func _build_cutin() -> void:
 	# 상단 얇은 띠(점수판 아래). 경기 화면 중앙을 가리지 않는다.
 	_cutin = PanelContainer.new()
-	_cutin.add_theme_stylebox_override("panel", panel_style(Color(0.04, 0.05, 0.12, 0.82), GOLD, 2, 4))
+	var bs := StyleBoxTexture.new()
+	bs.texture = TEX_BANNER
+	bs.texture_margin_left = 80
+	bs.texture_margin_right = 80
+	bs.texture_margin_top = 24
+	bs.texture_margin_bottom = 24
+	bs.content_margin_left = 44
+	bs.content_margin_right = 44
+	bs.content_margin_top = 8
+	bs.content_margin_bottom = 8
+	_cutin.add_theme_stylebox_override("panel", bs)
 	_cutin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cutin.visible = false
 	root.add_child(_cutin)
@@ -203,11 +237,18 @@ func _build_settings() -> void:
 		["ctrl", "CONTROLS", ["A", "B"]],
 		["btn", "BUTTON SIZE", [100, 85, 80]],
 		["gfx", "GRAPHICS", ["LOW", "MID", "HIGH"]],
+		["sound", "SOUND", [true, false]],
 		["fps", "SHOW FPS", [false, true]],
 	]
 	for r in rows:
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 16)
+		var ic := TextureRect.new()
+		ic.texture = ICONS.get(r[0], TEX_SETTING)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.custom_minimum_size = Vector2(46, 46)
+		h.add_child(ic)
 		var l := _label(PIXEL, 13, CREAM, 3)
 		l.text = r[1]
 		l.custom_minimum_size = Vector2(230, 0)
@@ -235,6 +276,9 @@ func _build_settings() -> void:
 	_dev_row.visible = false
 	v.add_child(_dev_row)
 	var close := _button("RESUME", 14)
+	close.icon = TEX_CLOSE
+	close.expand_icon = true
+	close.custom_minimum_size = Vector2(200, 54)
 	close.pressed.connect(func() -> void: _settings.visible = false)
 	v.add_child(close)
 	_refresh_settings()
@@ -246,7 +290,7 @@ func _refresh_settings() -> void:
 		var txt := str(val)
 		if k == "btn":
 			txt = "%d%%" % int(val)
-		elif k == "fps":
+		elif k == "fps" or k == "sound":
 			txt = "ON" if val else "OFF"
 		(_setting_btns[k] as Button).text = txt
 
@@ -329,6 +373,8 @@ func _build_title() -> void:
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(sub)
 	var sb := _button("SETTINGS", 13)
+	sb.icon = TEX_SETTING
+	sb.expand_icon = true
 	sb.custom_minimum_size = Vector2(260, 52)
 	sb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	sb.pressed.connect(func() -> void: _settings.visible = true)
@@ -447,8 +493,8 @@ func update(delta: float) -> void:
 		_cutin.visible = false
 	_flash_a = maxf(_flash_a - delta * 2.5, 0.0)
 	_flash.color.a = _flash_a
-	radar.size = Vector2(150, 97)
-	radar.position = Vector2(vs.x - 150 - 96, 14)
+	radar.size = Vector2(160, 160 * Radar.aspect())
+	radar.position = Vector2(vs.x - 160 - 92, 12)
 	if _end_panel.visible:
 		_end_panel.size = Vector2(640, 300)
 		_end_panel.position = vs * 0.5 - _end_panel.size * 0.5
