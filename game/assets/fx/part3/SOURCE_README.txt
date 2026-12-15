@@ -1,0 +1,1 @@
+Four special move images are composite concepts, not separate effect layers. Dust and speed images are cropped from newly generated sheets. Goal celebration images are reused from the previous package. Not tested in Godot. Some sprites contain a baked-in player or ball.

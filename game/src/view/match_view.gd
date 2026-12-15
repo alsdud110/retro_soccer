@@ -23,6 +23,8 @@ var hud: Hud
 var sfx: Sfx
 var fx: Fx
 var spfx: SpecialFx
+var sprfx: SpriteFx
+var _dust_next: Dictionary = {}
 var _zoom_fov: float = 30.0
 var _zoom_pull: float = 0.55
 var stadium: Stadium
@@ -80,6 +82,9 @@ func _ready() -> void:
 	spfx = SpecialFx.new()
 	add_child(spfx)
 	spfx.sfx = sfx
+	sprfx = SpriteFx.new()
+	add_child(sprfx)
+	sprfx.setup(cam, null)
 	hud = Hud.new()
 	add_child(hud)
 	hud.build(teams)
@@ -123,6 +128,8 @@ func _start(n: int, demo: bool) -> void:
 	_models.clear()
 	_world = Node3D.new()
 	add_child(_world)
+	sprfx.set_world(_world)
+	_dust_next.clear()
 	stadium = Stadium.new()
 	_world.add_child(stadium)
 	stadium.build(sim, [teams[0]["kit"]["shirt"], teams[1]["kit"]["shirt"]])
@@ -310,6 +317,7 @@ func _consume_events() -> void:
 				var sp := sim.get_player(int(e["id"]))
 				var sname: String = e["name"]
 				hud.cutin(SPECIAL_NAMES.get(sname, "SPECIAL"), "%s  No.%d" % [teams[sp.team]["code"], sp.number])
+				sprfx.special_card(sname)
 				hud.flash(0.2, SPECIAL_COLORS.get(sname, Color.WHITE))
 				_models[sp.id].set_flash(1.0)
 				var target := sp
@@ -365,7 +373,7 @@ func _consume_events() -> void:
 				hud.flash(0.5, Color(1, 0.95, 0.7))
 				_slow(0.35, 0.9)
 				_shake = 0.4
-				fx.confetti(Vector3(sim.ball.pos.x * 0.85, 0, 0), [teams[team]["kit"]["shirt"], teams[team]["kit"]["shirt2"], Color.WHITE])
+				sprfx.celebrate()
 				_zoom_t = 1.6
 				_zoom_target = _v3(sim.ball.pos)
 				for m_i in _models.size():
@@ -508,8 +516,24 @@ func _render(delta: float) -> void:
 	_ball_mat.set_shader_parameter("glow", 1.0 if comet else 0.0)
 	var fast := b.is_loose() and b.vel.length() > 16.0
 	spfx.time_scale = _time_scale
-	spfx.ball_trail(b.special_kind, bp, comet)
-	fx.update_trail(bp, fast and not comet, Color(1, 1, 1, 0.45), 0.13)
+	# 공 꼬리는 제공 이미지(2D)로: 혜성 = 불꽃, 빠른 공 = 파란 속도선
+	spfx.ball_trail(b.special_kind, bp, false)
+	fx.update_trail(bp, false, Color(1, 1, 1, 0.45), 0.13)
+	sprfx.time_scale = _time_scale
+	sprfx.ball_streak(bp, _v3(b.vel), "comet" if comet else ("fast" if fast else ""))
+	if _ev_shot == "":
+		var cond := {"fast_ball": fast and not comet, "comet_ball": comet}
+		for p in sim.players:
+			if sim.tick < p.action_until and p.action in ["sweep", "slide"]:
+				cond["slide_" + p.action] = true
+			if p.is_gk and p.gk_wall_until > sim.tick:
+				cond["wall_on"] = true
+		for k in cond.keys():
+			if cond[k] and not _ev_shot_done.has(k):
+				_ev_shot = k
+				_ev_shot_frames = 6
+				break
+	_dust(delta)
 	# 표시
 	var me := sim.controlled()
 	_cursor.visible = me != null and not me.sent_off
@@ -560,10 +584,14 @@ func _effects(delta: float) -> void:
 	for i in sim.players.size():
 		var p := sim.players[i]
 		if p.is_gk and p.gk_wall_until > sim.tick:
+			var to_c := -signf(p.pos.x)
+			sprfx.aura("wall", Vector3(p.pos.x + to_c * 1.2, 0, p.pos.y))
 			spfx.update_actor("wall", _models[i], Vector3(p.pos.x, 0, p.pos.y), delta)
 		if sim.tick >= p.action_until:
 			continue
 		if p.action in ["comet", "ghost", "sweep"]:
+			if p.action == "sweep":
+				sprfx.aura("sweep", Vector3(p.pos.x, 0, p.pos.y))
 			spfx.update_actor(p.action, _models[i], Vector3(p.pos.x, 0, p.pos.y), delta)
 
 
@@ -649,3 +677,20 @@ func _shot_at() -> int:
 		if a.begins_with("--shot-frame="):
 			return int(a.trim_prefix("--shot-frame="))
 	return 240
+
+
+## 흙먼지: 전력질주 중인 화면 안 선수(가끔), 슬라이딩·사이클론 태클(시작 시)
+func _dust(delta: float) -> void:
+	var now := Time.get_ticks_msec() * 0.001
+	for i in sim.players.size():
+		var p := sim.players[i]
+		if p.sent_off or _models[i].lod >= 2:
+			continue
+		var sliding := p.action in ["slide", "sweep"] and sim.tick < p.action_until
+		var spd := p.vel.length()
+		if not sliding and spd < 8.0:
+			continue
+		if now < float(_dust_next.get(i, 0.0)):
+			continue
+		_dust_next[i] = now + (0.12 if sliding else randf_range(0.35, 0.6))
+		sprfx.dust(Vector3(p.pos.x, 0.02, p.pos.y), "slide" if sliding else "run", signf(p.vel.x))
