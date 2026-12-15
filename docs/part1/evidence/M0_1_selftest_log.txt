@@ -1,0 +1,566 @@
+
+=================== B1: 기준선 새 체크아웃 전체 9건(임포트 자동)
+$ tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_155837_522
+  res://tests/sim/sim_clock_test.gd > test_one_second_is_sixty_ticks PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_large_frame_is_capped PASSED 23ms
+  res://tests/sim/sim_clock_test.gd > test_negative_delta_is_ignored PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks PASSED 20ms
+Statistics: 4 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 189ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 20ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 22ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 23ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 248ms
+Overall Summary: 9 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (2/2)
+Executed test cases : (9/9)
+Exit code: 0
+[verify] mode=full 기대=9 실행=9 문제=0
+[run_tests] 판정 FULL_PASS (gdUnit4 exit=0, verify=0, 보고서 reports/run_20261215_155837_522)
+--> exit=0 (기대 0, 출력 '기대=9 실행=9') 14s OK
+
+=================== B2: 기준선 9건 중 4건만 실행(tuning_test.gd를 탐색 경로 밖으로 이동)
+$ bash -c mkdir -p game/_moved && git mv game/tests/sim/tuning_test.gd game/_moved/ && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_155851_562
+  res://tests/sim/sim_clock_test.gd > test_one_second_is_sixty_ticks PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_large_frame_is_capped PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_negative_delta_is_ignored PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks PASSED 18ms
+Statistics: 4 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 180ms
+Overall Summary: 4 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (1/1)
+Executed test cases : (4/4)
+Exit code: 0
+[verify] mode=full 기대=9 실행=4 문제=2
+[verify] 문제: 소스에서 사라진(또는 탐색 경로 밖으로 옮겨진) 매니페스트 시험 5건: tests/sim/tuning_test.gd::test_loads_default_file, tests/sim/tuning_test.gd::test_missing_file_reports_error, tests/sim/tuning_test.gd::test_missing_key_reports_error, tests/sim/tuning_test.gd::test_non_integer_is_rejected_by_get_int, tests/sim/tuning_test.gd::test_spec_values
+[verify] 문제: 실행되지 않은 기대 시험 5건: tests/sim/tuning_test.gd::test_loads_default_file, tests/sim/tuning_test.gd::test_missing_file_reports_error, tests/sim/tuning_test.gd::test_missing_key_reports_error, tests/sim/tuning_test.gd::test_non_integer_is_rejected_by_get_int, tests/sim/tuning_test.gd::test_spec_values
+[run_tests] 판정 FAIL exit=3 (gdUnit4 exit=0, verify=3, 보고서 reports/run_20261215_155851_562)
+--> exit=3 (기대 3, 출력 '실행되지 않은 기대 시험 5건') 13s OK
+
+=================== R1a: 새 체크아웃(.godot 없음) 첫 실행 전체
+$ bash -c test ! -d game/.godot && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_155912_612
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 19ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 594ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 18ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 18ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 20ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 17ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 19ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 225ms
+Overall Summary: 19 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (2/2)
+Executed test cases : (19/19)
+Exit code: 0
+[verify] mode=full 기대=19 실행=19 문제=0
+[run_tests] 판정 FULL_PASS (gdUnit4 exit=0, verify=0, 보고서 reports/run_20261215_155912_612)
+--> exit=0 (기대 0, 출력 '판정 FULL_PASS') 15s OK
+
+=================== R1b: 구문 오류 시험 파일: 대기 없이 제한 시간 안 실패
+$ bash -c printf 'extends GdUnitTestSuite\nfunc test_broken() -> void:\n\tvar x = = 1\n' > game/tests/sim/broken_test.gd && TEST_TIMEOUT=120 tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 120s) → reports/run_20261215_155927_653
+SCRIPT ERROR: Parse Error: Expected expression for variable initial value after "=".
+  Parse Error: Expected expression for variable initial value after "=".
+[run_tests] 실패: 시험 프로세스가 결과 집계 전에 비정상 종료했다(exit=105)
+[verify] 문제: 매니페스트에 없는 시험 소스 1건: tests/sim/broken_test.gd::test_broken
+[verify] 문제: 결과 보고서 없음: C:/Users/20210701/AppData/Local/Temp/tmp.kFvjTyzBH9/cur/game/reports/run_20261215_155927_653/report_1/results.xml
+[run_tests] 판정 FAIL exit=7 (gdUnit4 exit=105, verify=6, 보고서 reports/run_20261215_155927_653)
+--> exit=7 (기대 nonzero, 출력 '판정 FAIL') 13s OK
+
+=================== S1: 전체 정상 실행
+$ tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_155940_694
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 23ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 19ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 611ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 22ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 22ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 22ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 22ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 248ms
+Overall Summary: 19 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (2/2)
+Executed test cases : (19/19)
+Exit code: 0
+[verify] mode=full 기대=19 실행=19 문제=0
+[run_tests] 판정 FULL_PASS (gdUnit4 exit=0, verify=0, 보고서 reports/run_20261215_155940_694)
+--> exit=0 (기대 0, 출력 '판정 FULL_PASS') 12s OK
+
+=================== S2: 전체 중 한 묶음만 실행(tuning_test.gd 이동)
+$ bash -c mkdir -p game/_moved && git mv game/tests/sim/tuning_test.gd game/_moved/ && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_155954_732
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 22ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 22ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 23ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 24ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 18ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 628ms
+Overall Summary: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (1/1)
+Executed test cases : (14/14)
+Exit code: 0
+[verify] mode=full 기대=19 실행=14 문제=2
+[verify] 문제: 소스에서 사라진(또는 탐색 경로 밖으로 옮겨진) 매니페스트 시험 5건: tests/sim/tuning_test.gd::test_loads_default_file, tests/sim/tuning_test.gd::test_missing_file_reports_error, tests/sim/tuning_test.gd::test_missing_key_reports_error, tests/sim/tuning_test.gd::test_non_integer_is_rejected_by_get_int, tests/sim/tuning_test.gd::test_spec_values
+[verify] 문제: 실행되지 않은 기대 시험 5건: tests/sim/tuning_test.gd::test_loads_default_file, tests/sim/tuning_test.gd::test_missing_file_reports_error, tests/sim/tuning_test.gd::test_missing_key_reports_error, tests/sim/tuning_test.gd::test_non_integer_is_rejected_by_get_int, tests/sim/tuning_test.gd::test_spec_values
+[run_tests] 판정 FAIL exit=3 (gdUnit4 exit=0, verify=3, 보고서 reports/run_20261215_155954_732)
+--> exit=3 (기대 3, 출력 '실행되지 않은 기대 시험 5건') 13s OK
+
+=================== S2b: F-6 형태: 묶음 선언 5건·결과 3건인 XML
+$ tools/run_tests.sh --verify-xml /tmp/tmp.kFvjTyzBH9/f6.xml
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] mode=full 기대=19 실행=17 문제=3
+[verify] 문제: 집계 불일치 tests/sim/tuning_test.gd: 선언 tests=5, 실제 testcase=3
+[verify] 문제: 집계 불일치(루트): 선언 tests=19, 실제 testcase=17
+[verify] 문제: 실행되지 않은 기대 시험 2건: tests/sim/tuning_test.gd::test_missing_file_reports_error, tests/sim/tuning_test.gd::test_missing_key_reports_error
+--> exit=3 (기대 3, 출력 '집계 불일치') 9s OK
+
+=================== S3: 의도적 실패 시험(나머지 19건도 모두 실행)
+$ bash -c cp game/tests/m0_selfcheck/intentional_fail_test.gd.txt game/tests/m0_selfcheck/intentional_fail_test.gd && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160017_811
+  res://tests/m0_selfcheck/intentional_fail_test.gd > test_must_fail FAILED 21ms
+Statistics: 1 test cases | 0 errors | 1 failures | 0 flaky | 0 skipped | 0 orphans | FAILED 76ms
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 28ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 19ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 618ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 22ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 18ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 19ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 235ms
+Overall Summary: 20 test cases | 0 errors | 1 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (3/3)
+Executed test cases : (20/20)
+Exit code: 100
+[verify] mode=full 기대=19 실행=20 문제=4
+[verify] 문제: 매니페스트에 없는 시험 소스 1건: tests/m0_selfcheck/intentional_fail_test.gd::test_must_fail
+[verify] 문제: 시험 failure: tests/m0_selfcheck/intentional_fail_test.gd::test_must_fail
+[verify] 문제: 묶음 tests/m0_selfcheck/intentional_fail_test.gd: failures=1 errors=0 skipped=0
+[verify] 문제: 기대 목록에 없는 실행 1건: tests/m0_selfcheck/intentional_fail_test.gd::test_must_fail
+[run_tests] 판정 FAIL exit=100 (gdUnit4 exit=100, verify=3, 보고서 reports/run_20261215_160017_811)
+--> exit=100 (기대 100, 출력 '기대=19 실행=20') 13s OK
+
+=================== S4a: 빈 시험 묶음(부분 실행 대상이 빈 폴더)
+$ bash -c mkdir -p game/tests_empty_probe && tools/run_tests.sh --partial res://tests_empty_probe
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=partial 시험 실행(제한 600s) → reports/run_20261215_160031_852
+No test cases found, abort test run!
+Exit code: 0
+[verify] 기대 시험 0건(빈 묶음 또는 매니페스트 없음) → 실패
+[verify] 문제: 기대 시험 0건
+[run_tests] 판정 FAIL exit=2 (gdUnit4 exit=0, verify=2, 보고서 reports/run_20261215_160031_852)
+--> exit=2 (기대 2, 출력 '기대 시험 0건') 12s OK
+
+=================== S4b: 시험이 하나도 없는 전체 실행(매니페스트도 빈 상태)
+$ bash -c git rm -rq game/tests/sim && tools/run_tests.sh --update-manifest && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] 매니페스트 갱신: 0건
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160052_894
+No test cases found, abort test run!
+Exit code: 0
+[verify] 기대 시험 0건(빈 묶음 또는 매니페스트 없음) → 실패
+[verify] 문제: 기대 시험 0건
+[run_tests] 판정 FAIL exit=2 (gdUnit4 exit=0, verify=2, 보고서 reports/run_20261215_160052_894)
+--> exit=2 (기대 2, 출력 '기대 시험 0건') 20s OK
+
+=================== S5a: 시험 중 프로세스 강제 종료(OS.kill 자기 자신)
+$ bash -c printf 'extends GdUnitTestSuite\nfunc test_kill_self() -> void:\n\tOS.kill(OS.get_process_id())\n' > game/tests/sim/kill_test.gd && tools/run_tests.sh --update-manifest && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] 매니페스트 갱신: 20건
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160115_947
+[verify] 문제: 결과 보고서 없음: C:/Users/20210701/AppData/Local/Temp/tmp.kFvjTyzBH9/cur/game/reports/run_20261215_160115_947/report_1/results.xml
+[run_tests] 판정 FAIL exit=6 (gdUnit4 exit=0, verify=6, 보고서 reports/run_20261215_160115_947)
+--> exit=6 (기대 nonzero, 출력 '판정 FAIL') 22s OK
+
+=================== S5b: 시험 무한 루프 → 시간 초과 강제 종료
+$ bash -c printf 'extends GdUnitTestSuite\nfunc test_hang() -> void:\n\twhile true:\n\t\tpass\n' > game/tests/sim/hang_test.gd && tools/run_tests.sh --update-manifest && TEST_TIMEOUT=30 tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] 매니페스트 갱신: 20건
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 30s) → reports/run_20261215_160136_1001
+[run_tests] 실패: 시간 초과로 시험 프로세스를 강제 종료했다(30s, exit=124)
+--> exit=5 (기대 5, 출력 '시간 초과') 47s OK
+
+=================== S6a: 결과 보고서 누락(실행 뒤 삭제)
+$ env RUN_TESTS_FAULT=delete_report tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160216_1047
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 22ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 19ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 606ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 20ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 20ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 19ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 231ms
+Overall Summary: 19 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (2/2)
+Executed test cases : (19/19)
+Exit code: 0
+[run_tests] [결함 주입] 결과 보고서 삭제
+[verify] 문제: 결과 보고서 없음: C:/Users/20210701/AppData/Local/Temp/tmp.kFvjTyzBH9/cur/game/reports/run_20261215_160216_1047/report_1/results.xml
+[run_tests] 판정 FAIL exit=6 (gdUnit4 exit=0, verify=6, 보고서 reports/run_20261215_160216_1047)
+--> exit=6 (기대 6, 출력 '결과 보고서 없음') 12s OK
+
+=================== S6b: 결과 보고서 손상(절반 절단)
+$ env RUN_TESTS_FAULT=corrupt_report tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160228_1086
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 20ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 614ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 21ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 20ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 238ms
+Overall Summary: 19 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (2/2)
+Executed test cases : (19/19)
+Exit code: 0
+[run_tests] [결함 주입] 결과 보고서 절반 절단
+[verify] 문제: 결과 보고서 손상(루트 testsuites가 닫히지 않음, depth=3)
+[run_tests] 판정 FAIL exit=6 (gdUnit4 exit=0, verify=6, 보고서 reports/run_20261215_160228_1086)
+--> exit=6 (기대 6, 출력 '결과 보고서 손상') 12s OK
+
+=================== S6c: 존재하지 않는 보고서 검증
+$ tools/run_tests.sh --verify-xml /tmp/tmp.kFvjTyzBH9/nope.xml
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] 문제: 결과 보고서 없음: C:/Users/20210701/AppData/Local/Temp/tmp.kFvjTyzBH9/nope.xml
+--> exit=6 (기대 6, 출력 '결과 보고서 없음') 8s OK
+
+=================== S7: 명시적 부분 실행(sim_clock_test.gd)
+$ tools/run_tests.sh --partial res://tests/sim/sim_clock_test.gd
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=partial 시험 실행(제한 600s) → reports/run_20261215_160251_1159
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 22ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 27ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 22ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 25ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 674ms
+Overall Summary: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (1/1)
+Executed test cases : (14/14)
+Exit code: 0
+[verify] mode=partial 기대=14 실행=14 문제=0
+[run_tests] 판정 PARTIAL_PASS — 부분 실행이며 전체 검증 통과가 아니다 (대상: res://tests/sim/sim_clock_test.gd)
+--> exit=0 (기대 0, 출력 '판정 PARTIAL_PASS') 13s OK
+
+=================== S7b: 부분 실행 요약 파일이 전체 통과로 기록되지 않음
+$ bash -c cat $(ls -td game/reports/run_*/ | head -1)verify_summary.json
+{
+  "executed": 14,
+  "expected": 14,
+  "mode": "partial",
+  "problems": [],
+  "targets": [
+    "res://tests/sim/sim_clock_test.gd"
+  ],
+  "verdict": "PARTIAL_PASS_NOT_FULL_VERIFICATION",
+  "verify_code": 0
+}__EXIT=0
+--> exit=0 (기대 0, 출력 'PARTIAL_PASS_NOT_FULL_VERIFICATION') 1s OK
+
+=================== S7c: 대상 없이 경로만 준 실행은 거부(전체로 오인 방지)
+$ tools/run_tests.sh res://tests/sim/sim_clock_test.gd
+[run_tests] 사용법 오류: 알 수 없는 인자 'res://tests/sim/sim_clock_test.gd' (부분 실행은 --partial <res://경로>)
+--> exit=64 (기대 64, 출력 '사용법 오류') 0s OK
+
+=================== S8a: 신규 시험 추가, 매니페스트 미갱신 → 실패
+$ bash -c printf 'extends GdUnitTestSuite\nfunc test_new_probe() -> void:\n\tassert_int(2 + 2).is_equal(4)\n' > game/tests/sim/zz_probe_test.gd && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160307_1243
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 17ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 23ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 23ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 641ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 20ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 25ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 22ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 27ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 263ms
+  res://tests/sim/zz_probe_test.gd > test_new_probe PASSED 19ms
+Statistics: 1 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 61ms
+Overall Summary: 20 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (3/3)
+Executed test cases : (20/20)
+Exit code: 0
+[verify] mode=full 기대=19 실행=20 문제=2
+[verify] 문제: 매니페스트에 없는 시험 소스 1건: tests/sim/zz_probe_test.gd::test_new_probe
+[verify] 문제: 기대 목록에 없는 실행 1건: tests/sim/zz_probe_test.gd::test_new_probe
+[run_tests] 판정 FAIL exit=3 (gdUnit4 exit=0, verify=3, 보고서 reports/run_20261215_160307_1243)
+--> exit=3 (기대 3, 출력 '매니페스트에 없는 시험 소스 1건') 14s OK
+
+=================== S8b: 매니페스트 갱신 후 신규 시험까지 전체 통과
+$ bash -c tools/run_tests.sh --update-manifest && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] 매니페스트 갱신: 20건
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160332_1281
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 20ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 621ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 22ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 19ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 237ms
+  res://tests/sim/zz_probe_test.gd > test_new_probe PASSED 20ms
+Statistics: 1 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 60ms
+Overall Summary: 20 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (3/3)
+Executed test cases : (20/20)
+Exit code: 0
+[verify] mode=full 기대=20 실행=20 문제=0
+[run_tests] 판정 FULL_PASS (gdUnit4 exit=0, verify=0, 보고서 reports/run_20261215_160332_1281)
+--> exit=0 (기대 0, 출력 'zz_probe_test.gd > test_new_probe PASSED') 24s OK
+
+=================== S9: 중복 실행된 testcase가 있는 XML(집계는 맞춤)
+$ tools/run_tests.sh --verify-xml /tmp/tmp.kFvjTyzBH9/dup.xml
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] mode=full 기대=19 실행=20 문제=1
+[verify] 문제: 중복 실행 1건: tests/sim/tuning_test.gd::test_loads_default_file
+--> exit=3 (기대 3, 출력 '중복 실행') 10s OK
+
+=================== S10: 의도하지 않은 건너뜀(do_skip) 시험
+$ bash -c printf 'extends GdUnitTestSuite\nfunc test_skipped_one(do_skip := true) -> void:\n\tassert_int(1).is_equal(1)\n' > game/tests/sim/skip_test.gd && tools/run_tests.sh --update-manifest && tools/run_tests.sh
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[verify] 매니페스트 갱신: 20건
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=full 시험 실행(제한 600s) → reports/run_20261215_160409_1393
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate PASSED 22ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 18ms
+Statistics: 14 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 642ms
+  res://tests/sim/skip_test.gd > test_skipped_one PASSED 0ms
+Statistics: 1 test cases | 0 errors | 0 failures | 0 flaky | 1 skipped | 0 orphans | PASSED 70ms
+  res://tests/sim/tuning_test.gd > test_loads_default_file PASSED 19ms
+  res://tests/sim/tuning_test.gd > test_spec_values PASSED 20ms
+  res://tests/sim/tuning_test.gd > test_missing_key_reports_error PASSED 23ms
+  res://tests/sim/tuning_test.gd > test_missing_file_reports_error PASSED 18ms
+  res://tests/sim/tuning_test.gd > test_non_integer_is_rejected_by_get_int PASSED 19ms
+Statistics: 5 test cases | 0 errors | 0 failures | 0 flaky | 0 skipped | 0 orphans | PASSED 243ms
+Overall Summary: 20 test cases | 0 errors | 0 failures | 0 flaky | 1 skipped | 0 orphans |
+Executed test suites: (3/3)
+Executed test cases : (19/20), 1 skipped
+Exit code: 0
+[verify] mode=full 기대=20 실행=20 문제=2
+[verify] 문제: 시험 skipped: tests/sim/skip_test.gd::test_skipped_one
+[verify] 문제: 묶음 tests/sim/skip_test.gd: failures=0 errors=0 skipped=1
+[run_tests] 판정 FAIL exit=3 (gdUnit4 exit=0, verify=3, 보고서 reports/run_20261215_160409_1393)
+--> exit=3 (기대 nonzero, 출력 '판정 FAIL') 25s OK
+
+=================== R3: R3 회귀 시험이 수정 전 동작(프레임당 4틱·250ms 상한 없음·반올림 변환)을 검출
+$ bash -c sed -i -e 's/DEFAULT_MAX_TICKS_PER_FRAME: int = 8/DEFAULT_MAX_TICKS_PER_FRAME: int = 4/' -e 's/DEFAULT_MAX_FRAME_DELTA_MS: float = 250.0/DEFAULT_MAX_FRAME_DELTA_MS: float = 1.0e9/' -e 's/return int(ceil(ms \/ SPEC_TICK_MS))/return int(round(ms * TICK_HZ \/ 1000.0))/' game/src/sim/sim_clock.gd && grep -c 'int = 4\|1.0e9\|round(ms' game/src/sim/sim_clock.gd && tools/run_tests.sh --partial res://tests/sim/sim_clock_test.gd
+3
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=partial 시험 실행(제한 600s) → reports/run_20261215_160426_1482
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec FAILED 19ms
+  res://tests/sim/sim_clock_test.gd > test_sixty_frames_at_60fps_is_exactly_sixty_ticks PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_100ms_frame_gives_6_ticks_without_drop FAILED 19ms
+  res://tests/sim/sim_clock_test.gd > test_exactly_8_ticks_frame_has_no_drop FAILED 19ms
+  res://tests/sim/sim_clock_test.gd > test_9_ticks_frame_processes_8_and_drops_1 FAILED 19ms
+  res://tests/sim/sim_clock_test.gd > test_250ms_frame_processes_8_and_drops_7 FAILED 19ms
+  res://tests/sim/sim_clock_test.gd > test_one_second_stall_is_capped_at_250ms_and_logged FAILED 19ms
+  res://tests/sim/sim_clock_test.gd > test_short_positive_frames_accumulate PASSED 21ms
+  res://tests/sim/sim_clock_test.gd > test_negative_and_non_finite_delta_are_ignored_and_logged PASSED 20ms
+  res://tests/sim/sim_clock_test.gd > test_paused_clock_does_not_tick_or_accumulate PASSED 18ms
+  res://tests/sim/sim_clock_test.gd > test_tick_count_is_independent_of_frame_rate FAILED 20ms
+  res://tests/sim/sim_clock_test.gd > test_ms_to_ticks_is_ceil_of_spec_divisor FAILED 21ms
+  res://tests/sim/sim_clock_test.gd > test_ticks_to_ms_uses_spec_divisor PASSED 19ms
+  res://tests/sim/sim_clock_test.gd > test_from_tuning_reads_sim_limits PASSED 19ms
+Statistics: 14 test cases | 0 errors | 20 failures | 0 flaky | 0 skipped | 0 orphans | FAILED 824ms
+Overall Summary: 14 test cases | 0 errors | 20 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (1/1)
+Executed test cases : (14/14)
+Exit code: 100
+[verify] mode=partial 기대=14 실행=14 문제=9
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_default_limits_match_spec
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_100ms_frame_gives_6_ticks_without_drop
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_exactly_8_ticks_frame_has_no_drop
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_9_ticks_frame_processes_8_and_drops_1
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_250ms_frame_processes_8_and_drops_7
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_one_second_stall_is_capped_at_250ms_and_logged
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_tick_count_is_independent_of_frame_rate
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_ms_to_ticks_is_ceil_of_spec_divisor
+[verify] 문제: 묶음 tests/sim/sim_clock_test.gd: failures=20 errors=0 skipped=0
+[run_tests] 판정 FAIL exit=100 (gdUnit4 exit=100, verify=3, 보고서 reports/run_20261215_160426_1482)
+--> exit=100 (기대 100, 출력 '기대=14 실행=14') 15s OK
+
+=================== F6: F-6 재현: gdUnit4 기본 fail-fast에서는 실패 묶음 결과가 빠지지만 검증기가 검출
+$ bash -c sed -i -e 's/DEFAULT_MAX_TICKS_PER_FRAME: int = 8/DEFAULT_MAX_TICKS_PER_FRAME: int = 4/' game/src/sim/sim_clock.gd && RUN_TESTS_GDUNIT_FAILFAST=1 tools/run_tests.sh --partial res://tests/sim/sim_clock_test.gd
+[run_tests] 임포트(클래스 캐시 생성) 시작
+[run_tests] mode=partial 시험 실행(제한 600s) → reports/run_20261215_160441_1525
+  res://tests/sim/sim_clock_test.gd > test_default_limits_match_spec FAILED 20ms
+Statistics: 1 test cases | 0 errors | 1 failures | 0 flaky | 0 skipped | 0 orphans | FAILED 89ms
+Overall Summary: 1 test cases | 0 errors | 1 failures | 0 flaky | 0 skipped | 0 orphans |
+Executed test suites: (1/1)
+Executed test cases : (1/1)
+Exit code: 100
+[verify] mode=partial 기대=14 실행=1 문제=5
+[verify] 문제: 시험 failure: tests/sim/sim_clock_test.gd::test_default_limits_match_spec
+[verify] 문제: 집계 불일치 tests/sim/sim_clock_test.gd: 선언 tests=14, 실제 testcase=1
+[verify] 문제: 묶음 tests/sim/sim_clock_test.gd: failures=1 errors=0 skipped=0
+[verify] 문제: 집계 불일치(루트): 선언 tests=14, 실제 testcase=1
+[verify] 문제: 실행되지 않은 기대 시험 13건: tests/sim/sim_clock_test.gd::test_100ms_frame_gives_6_ticks_without_drop, tests/sim/sim_clock_test.gd::test_250ms_frame_processes_8_and_drops_7, tests/sim/sim_clock_test.gd::test_9_ticks_frame_processes_8_and_drops_1, tests/sim/sim_clock_test.gd::test_exactly_8_ticks_frame_has_no_drop, tests/sim/sim_clock_test.gd::test_from_tuning_reads_sim_limits, tests/sim/sim_clock_test.gd::test_ms_to_ticks_is_ceil_of_spec_divisor, tests/sim/sim_clock_test.gd::test_negative_and_non_finite_delta_are_ignored_and_logged, tests/sim/sim_clock_test.gd::test_one_second_stall_is_capped_at_250ms_and_logged, tests/sim/sim_clock_test.gd::test_paused_clock_does_not_tick_or_accumulate, tests/sim/sim_clock_test.gd::test_short_positive_frames_accumulate, tests/sim/sim_clock_test.gd::test_sixty_frames_at_60fps_is_exactly_sixty_ticks, tests/sim/sim_clock_test.gd::test_tick_count_is_independent_of_frame_rate, tests/sim/sim_clock_test.gd::test_ticks_to_ms_uses_spec_divisor
+[run_tests] 판정 FAIL exit=100 (gdUnit4 exit=100, verify=3, 보고서 reports/run_20261215_160441_1525)
+--> exit=100 (기대 100, 출력 '실행되지 않은 기대 시험 13건') 14s OK
+
+=================== 요약
+| ID | 상황 | 기대 exit | 실제 exit | 시간 | 판정 |
+|---|---|---|---|---|---|
+| B1 | 기준선 새 체크아웃 전체 9건(임포트 자동) | 0 | 0 | 14s | OK |
+| B2 | 기준선 9건 중 4건만 실행(tuning_test.gd를 탐색 경로 밖으로 이동) | 3 | 3 | 13s | OK |
+| R1a | 새 체크아웃(.godot 없음) 첫 실행 전체 | 0 | 0 | 15s | OK |
+| R1b | 구문 오류 시험 파일: 대기 없이 제한 시간 안 실패 | nonzero | 7 | 13s | OK |
+| S1 | 전체 정상 실행 | 0 | 0 | 12s | OK |
+| S2 | 전체 중 한 묶음만 실행(tuning_test.gd 이동) | 3 | 3 | 13s | OK |
+| S2b | F-6 형태: 묶음 선언 5건·결과 3건인 XML | 3 | 3 | 9s | OK |
+| S3 | 의도적 실패 시험(나머지 19건도 모두 실행) | 100 | 100 | 13s | OK |
+| S4a | 빈 시험 묶음(부분 실행 대상이 빈 폴더) | 2 | 2 | 12s | OK |
+| S4b | 시험이 하나도 없는 전체 실행(매니페스트도 빈 상태) | 2 | 2 | 20s | OK |
+| S5a | 시험 중 프로세스 강제 종료(OS.kill 자기 자신) | nonzero | 6 | 22s | OK |
+| S5b | 시험 무한 루프 → 시간 초과 강제 종료 | 5 | 5 | 47s | OK |
+| S6a | 결과 보고서 누락(실행 뒤 삭제) | 6 | 6 | 12s | OK |
+| S6b | 결과 보고서 손상(절반 절단) | 6 | 6 | 12s | OK |
+| S6c | 존재하지 않는 보고서 검증 | 6 | 6 | 8s | OK |
+| S7 | 명시적 부분 실행(sim_clock_test.gd) | 0 | 0 | 13s | OK |
+| S7b | 부분 실행 요약 파일이 전체 통과로 기록되지 않음 | 0 | 0 | 1s | OK |
+| S7c | 대상 없이 경로만 준 실행은 거부(전체로 오인 방지) | 64 | 64 | 0s | OK |
+| S8a | 신규 시험 추가, 매니페스트 미갱신 → 실패 | 3 | 3 | 14s | OK |
+| S8b | 매니페스트 갱신 후 신규 시험까지 전체 통과 | 0 | 0 | 24s | OK |
+| S9 | 중복 실행된 testcase가 있는 XML(집계는 맞춤) | 3 | 3 | 10s | OK |
+| S10 | 의도하지 않은 건너뜀(do_skip) 시험 | nonzero | 3 | 25s | OK |
+| R3 | R3 회귀 시험이 수정 전 동작(프레임당 4틱·250ms 상한 없음·반올림 변환)을 검출 | 100 | 100 | 15s | OK |
+| F6 | F-6 재현: gdUnit4 기본 fail-fast에서는 실패 묶음 결과가 빠지지만 검증기가 검출 | 100 | 100 | 14s | OK |
+일치 24 / 불일치 0

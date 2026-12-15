@@ -1,6 +1,10 @@
 {
   "_doc": "POC_CORE_SPEC v1.1 [시험값]. 값 변경은 커밋으로 남긴다.",
-  "version": 1,
+  "version": 2,
+  "sim": {
+    "max_frame_delta_ms": 250,
+    "max_ticks_per_frame": 8
+  },
   "input": {
     "combo_window_ms": 50,
     "combo_requires_overlap": false,

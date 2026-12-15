@@ -18,6 +18,8 @@ func test_spec_values() -> void:
 	assert_float(t.get_value("ball.lift_threshold")).is_equal_approx(0.1, 1e-9)
 	assert_float(t.get_value("kick.shoot.speed")).is_equal_approx(24.0, 1e-9)
 	assert_bool(t.get_value("ui.show_charge_meter")).is_false()
+	assert_int(t.get_int("sim.max_frame_delta_ms")).is_equal(250)  # spec §5
+	assert_int(t.get_int("sim.max_ticks_per_frame")).is_equal(8)  # spec §5
 	assert_bool(t.is_ok()).is_true()
 
 

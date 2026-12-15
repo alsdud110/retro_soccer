@@ -1,5 +1,8 @@
 # CHANGELOG — docs/part0
 
+## 0.10 — 2026-12-15 M0.1 안정화
+- Codex M0 검수 R1~R3 수정(시험 실행기 매니페스트 대조·fail-fast 해제·새 체크아웃 임포트·타임아웃, SimClock 명세 일치). 자체 시험 24/24. 상세 `../part1/evidence/M0_1.md`. 이후 사용자 지시로 마일스톤별 검수·장문 보고 생략, M1~M8 연속 개발.
+
 ## 0.9 — 2026-12-15 (PART 1 M0 착수·완료 보고)
 기획 단계 종료(G-01, Codex 한정 재검수 PASS: `review/CODEX_LIMITED_REVIEW_C02_C05_20261215.md`). 이후 개발 기록은 `../part1/evidence/Mx.md`에 남기고, 이 CHANGELOG에는 마일스톤 단위로만 적는다.
 - M0: Git 기준 커밋, Godot 4.8 stable, gdUnit4 v6.2.3, `tuning.json`, PC 실행, Android 디버그 APK(에뮬레이터 설치 확인, 실기기 대기), Game Studios 선별 도입. 상세 `../part1/evidence/M0.md`.

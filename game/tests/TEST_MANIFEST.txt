@@ -1,0 +1,21 @@
+# 기대 시험 목록(M0.1 R2). 수정하지 말고 `tools/run_tests.sh --update-manifest`로 갱신한다.
+# 형식: tests/<경로>.gd::<시험 함수>. 이 목록과 실제 실행 결과가 정확히 같아야 전체 통과다.
+tests/sim/sim_clock_test.gd::test_100ms_frame_gives_6_ticks_without_drop
+tests/sim/sim_clock_test.gd::test_250ms_frame_processes_8_and_drops_7
+tests/sim/sim_clock_test.gd::test_9_ticks_frame_processes_8_and_drops_1
+tests/sim/sim_clock_test.gd::test_default_limits_match_spec
+tests/sim/sim_clock_test.gd::test_exactly_8_ticks_frame_has_no_drop
+tests/sim/sim_clock_test.gd::test_from_tuning_reads_sim_limits
+tests/sim/sim_clock_test.gd::test_ms_to_ticks_is_ceil_of_spec_divisor
+tests/sim/sim_clock_test.gd::test_negative_and_non_finite_delta_are_ignored_and_logged
+tests/sim/sim_clock_test.gd::test_one_second_stall_is_capped_at_250ms_and_logged
+tests/sim/sim_clock_test.gd::test_paused_clock_does_not_tick_or_accumulate
+tests/sim/sim_clock_test.gd::test_short_positive_frames_accumulate
+tests/sim/sim_clock_test.gd::test_sixty_frames_at_60fps_is_exactly_sixty_ticks
+tests/sim/sim_clock_test.gd::test_tick_count_is_independent_of_frame_rate
+tests/sim/sim_clock_test.gd::test_ticks_to_ms_uses_spec_divisor
+tests/sim/tuning_test.gd::test_loads_default_file
+tests/sim/tuning_test.gd::test_missing_file_reports_error
+tests/sim/tuning_test.gd::test_missing_key_reports_error
+tests/sim/tuning_test.gd::test_non_integer_is_rejected_by_get_int
+tests/sim/tuning_test.gd::test_spec_values
