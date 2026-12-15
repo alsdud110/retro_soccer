@@ -434,5 +434,5 @@ func _to_stream(buf: PackedFloat32Array, peak_target: float, loop: bool = false)
 	if loop:
 		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		s.loop_begin = 0
-		s.loop_end = n
+		s.loop_end = n - 1  # 보간이 버퍼 밖을 읽지 않도록
 	return s

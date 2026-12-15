@@ -52,6 +52,7 @@ func _ready() -> void:
 	stadium = Stadium.new()
 	add_child(stadium)
 	stadium.build(sim, [teams[0]["kit"]["shirt"], teams[1]["kit"]["shirt"]])
+	_apply_quality()
 	_build_actors()
 	fx = Fx.new()
 	add_child(fx)
@@ -76,6 +77,20 @@ func _ready() -> void:
 	tl.add_child(touch)
 	print("[GAME] boot ok | godot=%s | renderer=%s | os=%s" % [
 		Engine.get_version_info().string, RenderingServer.get_current_rendering_method(), OS.get_name()])
+
+
+## 모바일 품질: 3D 해상도 축소(레트로 질감 겸), 그림자 지도 축소, 글로우 끔
+func _apply_quality() -> void:
+	var mobile := OS.has_feature("mobile") or OS.get_cmdline_user_args().has("--mobile-quality")
+	if not mobile:
+		return
+	var vp := get_viewport()
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = 0.55
+	RenderingServer.directional_shadow_atlas_set_size(1024, true)
+	stadium.sun.directional_shadow_max_distance = 45.0
+	var we: WorldEnvironment = stadium.find_children("*", "WorldEnvironment", false, false)[0]
+	we.environment.glow_enabled = false
 
 
 func _create_sim() -> void:
