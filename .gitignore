@@ -1,0 +1,21 @@
+# Godot
+.godot/
+*.import.tmp
+export_credentials.cfg
+# 빌드 산출물
+build/
+*.apk
+*.aab
+*.idsig
+# 서명 키(저장소에 넣지 않음)
+*.keystore
+*.jks
+# 시험 결과물(증거 요약은 docs/part1/evidence/에 텍스트로 남긴다)
+reports/
+# OS
+Thumbs.db
+.DS_Store
+# 원작 자료 차단(클린룸)
+*.zip
+*.7z
+roms/
