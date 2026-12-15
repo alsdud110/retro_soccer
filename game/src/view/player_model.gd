@@ -9,11 +9,29 @@ const KIT_SHADER := preload("res://assets/shaders/kit.gdshader")
 const RIGHT := Vector3(-1, 0, 0)   # 모델 오른쪽(정면 +Z)
 const SIDE := Vector3(1, 0, 0)     # 굽힘 축(옆)
 const HIP := 0.95
+const HAIR_DIR := "res://assets/third_party/quaternius/hair/"
+const HAIR_FILES := {"buzzed": "Hair_Buzzed", "parted": "Hair_SimpleParted", "long": "Hair_Long", "beard": "Hair_Beard"}
+# 피부 톤(밝음 → 어두움)
+const SKIN_TONES: Array[Color] = [
+	Color(0.97, 0.82, 0.70), Color(0.93, 0.74, 0.58), Color(0.84, 0.63, 0.46),
+	Color(0.70, 0.49, 0.33), Color(0.52, 0.34, 0.22), Color(0.36, 0.23, 0.15),
+]
+const HAIR_COLORS: Array[Color] = [
+	Color(0.05, 0.04, 0.035), Color(0.12, 0.08, 0.05), Color(0.25, 0.16, 0.09),
+	Color(0.45, 0.31, 0.18), Color(0.78, 0.62, 0.36), Color(0.55, 0.24, 0.10),
+]
+# 애니메이션 갱신 간격(프레임): lod 0/1/2
+const LOD_STEP: Array[int] = [1, 2, 4]
 
 static var _scene: PackedScene
 static var _lib: AnimationLibrary
 static var _kit_mesh: ArrayMesh
+static var _hair: Dictionary = {}      # 스타일 → {mesh, skin, tex}
+static var _hair_mats: Dictionary = {}  # 텍스처+색 → 재질(공유)
+static var _seq: int = 0
 
+## 0 = 전체, 1 = 중간(2프레임마다), 2 = 원거리·화면 밖(4프레임마다, 절차 자세 생략)
+var lod: int = 0
 var pivot: Node3D
 var anim: AnimationPlayer
 var overlay: PoseOverlay
@@ -28,6 +46,11 @@ var _mood: String = ""
 var _lean: float = 0.0
 var _roll: float = 0.0
 var _flash: float = 0.0
+var _hip: float = HIP
+var _phase: int = 0
+var _acc: float = 0.0
+var _set_flash: float = -1.0
+var _set_ghost: float = -1.0
 
 
 static func _load_shared() -> void:
@@ -65,15 +88,76 @@ static func _baked(mesh: Mesh) -> ArrayMesh:
 	return am
 
 
-func setup(kit: Dictionary, number: int, is_gk: bool) -> void:
+## 머리 모양 메시·스킨(헤어 팩, 이름 바인드라 우리 스켈레톤에 그대로 붙는다)
+static func _hair_data(style: String) -> Dictionary:
+	if _hair.has(style):
+		return _hair[style]
+	var d: Dictionary = {}
+	var path: String = HAIR_DIR + str(HAIR_FILES.get(style, "")) + ".gltf"
+	if HAIR_FILES.has(style) and ResourceLoader.exists(path):
+		var s: Node = (load(path) as PackedScene).instantiate()
+		var found: Array[Node] = s.find_children("*", "MeshInstance3D")
+		if not found.is_empty():
+			var m := found[0] as MeshInstance3D
+			var src_mat := m.mesh.surface_get_material(0) as BaseMaterial3D
+			d = {"mesh": m.mesh, "skin": m.skin, "tex": src_mat.albedo_texture if src_mat else null}
+		s.free()
+	_hair[style] = d
+	return d
+
+
+static func _hair_mat(tex: Texture2D, c: Color) -> StandardMaterial3D:
+	var key := "%s|%s" % [tex.get_rid() if tex else RID(), c.to_html()]
+	if _hair_mats.has(key):
+		return _hair_mats[key]
+	var hm := StandardMaterial3D.new()
+	hm.albedo_texture = tex
+	# 회색 텍스처(평균 ≈0.65)에 곱하므로 밝게 보정
+	hm.albedo_color = Color(minf(c.r * 1.5, 1.0), minf(c.g * 1.5, 1.0), minf(c.b * 1.5, 1.0))
+	hm.roughness = 0.8
+	hm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_hair_mats[key] = hm
+	return hm
+
+
+## 무작위 외형: 피부·머리색·머리 모양·수염·키
+static func random_look(rng: RandomNumberGenerator) -> Dictionary:
+	var st := rng.randf() * float(SKIN_TONES.size() - 1)
+	var i := int(st)
+	var skin_c: Color = SKIN_TONES[i].lerp(SKIN_TONES[mini(i + 1, SKIN_TONES.size() - 1)], st - float(i))
+	# 어두운 피부일수록 검은 머리 쪽으로
+	var dark := st / float(SKIN_TONES.size() - 1)
+	var hi := rng.randi_range(0, HAIR_COLORS.size() - 1)
+	if rng.randf() < dark * 0.9:
+		hi = rng.randi_range(0, 1)
+	var hair_c: Color = HAIR_COLORS[hi]
+	var r := rng.randf()
+	var style := "buzzed" if r < 0.4 else ("parted" if r < 0.72 else ("long" if r < 0.88 else "bald"))
+	return {
+		"skin": skin_c,
+		"hair_color": hair_c,
+		"hair_style": style,
+		"beard": rng.randf() < 0.25,
+		"height": rng.randf_range(0.94, 1.06),
+	}
+
+
+func setup(kit: Dictionary, number: int, is_gk: bool, look: Dictionary = {}) -> void:
 	_load_shared()
+	_phase = _seq % 4
+	_seq += 1
+	var height: float = float(look.get("height", 1.0))
+	_hip = HIP * height
 	pivot = Node3D.new()
 	add_child(pivot)
 	var ch: Node3D = _scene.instantiate()
 	pivot.add_child(ch)
-	pivot.position.y = HIP
+	pivot.position.y = _hip
+	pivot.scale = Vector3.ONE * height
 	ch.position.y = -HIP
 	skeleton = ch.find_children("*", "Skeleton3D")[0]
+	var hair_c: Color = look.get("hair_color", kit.get("hair", Color(0.1, 0.07, 0.05)))
+	var style: String = look.get("hair_style", "")
 	for mi in ch.find_children("*", "MeshInstance3D"):
 		var m := mi as MeshInstance3D
 		if m.name == "SuperHero_Male":
@@ -82,12 +166,29 @@ func setup(kit: Dictionary, number: int, is_gk: bool) -> void:
 			mat.shader = KIT_SHADER
 			for k in kit.keys():
 				mat.set_shader_parameter(k, kit[k])
+			if look.has("skin"):
+				var sk_c: Color = look["skin"]
+				mat.set_shader_parameter("skin", sk_c)
+				if not kit.has("gloves"):
+					mat.set_shader_parameter("gloves", sk_c)
+				# 대머리: 두피 = 피부보다 살짝 어둡게, 그 외: 두피 = 머리색
+				mat.set_shader_parameter("hair", sk_c.darkened(0.08) if style == "bald" else hair_c)
+			elif look.has("hair_color"):
+				mat.set_shader_parameter("hair", hair_c)
 			m.material_override = mat
-		elif m.name == "Eyebrows":
-			var em := StandardMaterial3D.new()
-			em.albedo_color = kit.get("hair", Color(0.1, 0.07, 0.05))
-			m.material_override = em
+		else:
+			# 눈·눈썹: 그림자 생략(모바일)
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if m.name == "Eyebrows":
+				var em := StandardMaterial3D.new()
+				em.albedo_color = hair_c
+				m.material_override = em
+	if style != "" and style != "bald":
+		_attach_hair(style, hair_c)
+	if bool(look.get("beard", false)):
+		_attach_hair("beard", hair_c)
 	anim = AnimationPlayer.new()
+	anim.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	ch.add_child(anim)
 	anim.add_animation_library("", _lib)
 	overlay = PoseOverlay.new()
@@ -108,6 +209,21 @@ func setup(kit: Dictionary, number: int, is_gk: bool) -> void:
 	num.double_sided = false
 	ba.add_child(num)
 	_play("Idle")
+	anim.advance(0.0)
+
+
+func _attach_hair(style: String, c: Color) -> void:
+	var d := _hair_data(style)
+	if d.is_empty():
+		return
+	var hm := MeshInstance3D.new()
+	hm.name = "Hair_" + style
+	hm.mesh = d["mesh"]
+	hm.skin = d["skin"]
+	hm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hm.material_override = _hair_mat(d["tex"], c)
+	skeleton.add_child(hm)
+	hm.skeleton = NodePath("..")
 
 
 func _play(n: String, blend: float = 0.15, speed: float = 1.0) -> void:
@@ -199,14 +315,27 @@ func update_from(p: SimPlayer, tick: int, delta: float, holding_ball: bool) -> v
 			layers.append_array(_kick_layers(_oneshot, _oneshot_t, _oneshot_power))
 			if _oneshot == "shot":
 				lean_t = -10.0 * sin(_oneshot_t * PI)
-	overlay.layers = layers
 	_lean = lerpf(_lean, lean_t, clampf(delta * 18.0, 0, 1))
 	_roll = lerpf(_roll, roll_t, clampf(delta * 14.0, 0, 1))
 	pivot.rotation_degrees = Vector3(_lean, 0, _roll)
-	pivot.position.y = lerpf(pivot.position.y, HIP - drop, clampf(delta * 14.0, 0, 1))
+	pivot.position.y = lerpf(pivot.position.y, _hip - drop, clampf(delta * 14.0, 0, 1))
 	_flash = maxf(_flash - delta * 2.0, 0.0)
-	mat.set_shader_parameter("flash", _flash)
-	mat.set_shader_parameter("ghost", 1.0 if (p.action == "ghost" and active) else 0.0)
+	# 셰이더 값은 바뀔 때만 쓴다
+	if _flash != _set_flash:
+		_set_flash = _flash
+		mat.set_shader_parameter("flash", _flash)
+	var g := 1.0 if (p.action == "ghost" and active) else 0.0
+	if g != _set_ghost:
+		_set_ghost = g
+		mat.set_shader_parameter("ghost", g)
+	# 애니메이션 수동 진행(LOD별 간격, 누적 delta 로 시간 유지)
+	_acc += delta
+	var step: int = LOD_STEP[clampi(lod, 0, 2)]
+	if visible and (step == 1 or (Engine.get_process_frames() + _phase) % step == 0):
+		overlay.active = lod < 2   # 원거리: 절차 자세 생략
+		overlay.layers = layers
+		anim.advance(_acc)
+		_acc = 0.0
 
 
 static func _kick_layers(kind: String, t: float, power: float) -> Array[Dictionary]:

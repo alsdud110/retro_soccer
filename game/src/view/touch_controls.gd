@@ -7,7 +7,9 @@ extends Control
 signal scheme_changed(scheme_b: bool)
 
 const STICK_RADIUS: float = 90.0
-const BTN_RADIUS: float = 62.0
+const BTN_RADIUS_BASE: float = 62.0
+const BEZEL := Color(0.09, 0.1, 0.15, 0.92)
+const RIM := Color(0.85, 0.7, 0.32, 0.85)
 const SLOT_RADIUS: float = 40.0
 const PIXEL := preload("res://assets/third_party/fonts/PressStart2P-Regular.ttf")
 const BOLD := preload("res://assets/third_party/fonts/RussoOne-Regular.ttf")
@@ -17,6 +19,9 @@ const DEFENSE_ROLES := {1: "SLIDE", 2: "CHARGE", 4: "SWITCH"}
 var scheme_b: bool = false
 var attacking: bool = true
 var collector: InputCollector
+## 버튼 크기 배율(1.0 / 0.85 / 0.8 후보)
+var btn_scale: float = 1.0
+var BTN_RADIUS: float = 62.0
 
 var _stick_finger: int = -1
 var _stick_origin: Vector2 = Vector2.ZERO
@@ -31,11 +36,14 @@ func _ready() -> void:
 
 
 func _button_centers() -> Dictionary:
+	# 오른쪽 아래 기준점에서 배율만큼 모아 배치(엄지 이동 거리 단축)
 	var s := size
+	var anchor := Vector2(s.x - 70, s.y - 70)
+	var k := btn_scale
 	return {
-		InputFrame.A: Vector2(s.x - 115, s.y - 250),
-		InputFrame.B: Vector2(s.x - 255, s.y - 135),
-		InputFrame.C: Vector2(s.x - 100, s.y - 105),
+		InputFrame.A: anchor + Vector2(-45, -180) * k,
+		InputFrame.B: anchor + Vector2(-185, -65) * k,
+		InputFrame.C: anchor + Vector2(-30, -35) * k,
 	}
 
 
@@ -65,6 +73,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _touch_down(finger: int, p: Vector2) -> void:
+	BTN_RADIUS = BTN_RADIUS_BASE * btn_scale
 	if scheme_b:
 		var slots := _slot_centers()
 		for m in slots.keys():
@@ -72,11 +81,27 @@ func _touch_down(finger: int, p: Vector2) -> void:
 				collector.chord(int(m))
 				return
 	var btns := _button_centers()
-	for b in btns.keys():
-		if p.distance_to(btns[b]) <= BTN_RADIUS * 1.15:
-			_button_fingers[finger] = int(b)
-			collector.press(int(b))
-			return
+	# 두 버튼 사이(중점 근처)를 엄지로 누르면 두 버튼 동시 입력(필살기 조합용)
+	var keys: Array = btns.keys()
+	for i in keys.size():
+		for j in range(i + 1, keys.size()):
+			var mid: Vector2 = (btns[keys[i]] + btns[keys[j]]) * 0.5
+			if p.distance_to(mid) <= BTN_RADIUS * 0.38:
+				var both: int = int(keys[i]) | int(keys[j])
+				_button_fingers[finger] = both
+				collector.press(both)
+				return
+	var best := -1
+	var bd := BTN_RADIUS * 1.15
+	for b in keys:
+		var d: float = p.distance_to(btns[b])
+		if d <= bd:
+			bd = d
+			best = int(b)
+	if best >= 0:
+		_button_fingers[finger] = best
+		collector.press(best)
+		return
 	if p.x < size.x * 0.5 and _stick_finger < 0:
 		_stick_finger = finger
 		_stick_origin = p
@@ -103,44 +128,61 @@ func _update_stick() -> void:
 	collector.touch_move = v
 
 
+func _ring(c: Vector2, r: float) -> void:
+	# 공통 베젤: 어두운 금속 테 + 얇은 금색 테두리 + 아래쪽 그림자
+	draw_circle(c + Vector2(0, 5), r + 7, Color(0, 0, 0, 0.3))
+	draw_circle(c, r + 7, BEZEL)
+	draw_arc(c, r + 7, 0, TAU, 72, RIM, 2.0, true)
+
+
+func _cap(c: Vector2, r: float, col: Color, held: bool) -> void:
+	# 무광 버튼 캡: 바깥 어둡게, 안쪽 평평하게(광택 하이라이트 없음)
+	var base := col.darkened(0.25) if held else col
+	draw_circle(c, r, base.darkened(0.35))
+	draw_circle(c + Vector2(0, -1.5), r - 4, base)
+	draw_arc(c, r - 4, PI * 1.1, PI * 1.9, 32, Color(1, 1, 1, 0.12 if not held else 0.04), 2.0, true)
+
+
 func _draw() -> void:
 	var pix: Font = PIXEL
 	var bold: Font = BOLD
-	# 스틱
-	var base := _stick_origin if _stick_finger >= 0 else Vector2(170, size.y - 170)
-	draw_circle(base, STICK_RADIUS, Color(0, 0, 0, 0.22))
-	draw_arc(base, STICK_RADIUS, 0, TAU, 64, Color(1, 1, 1, 0.55 if _stick_finger >= 0 else 0.25), 4.0)
+	BTN_RADIUS = BTN_RADIUS_BASE * btn_scale
+	# 스틱: 버튼과 같은 베젤 + 캡 스타일
+	var base := _stick_origin if _stick_finger >= 0 else Vector2(165, size.y - 165)
+	var active := _stick_finger >= 0
+	draw_circle(base, STICK_RADIUS + 7, Color(BEZEL, 0.55 if active else 0.38))
+	draw_arc(base, STICK_RADIUS + 7, 0, TAU, 72, Color(RIM, 0.75 if active else 0.45), 2.0, true)
 	for i in 8:
 		var a := i * TAU / 8.0
-		draw_circle(base + Vector2(cos(a), sin(a)) * (STICK_RADIUS - 14), 3.0, Color(1, 1, 1, 0.3))
+		draw_line(base + Vector2(cos(a), sin(a)) * (STICK_RADIUS - 12), base + Vector2(cos(a), sin(a)) * (STICK_RADIUS - 2), Color(RIM, 0.5), 2.0, true)
 	var knob := base + collector.touch_move * STICK_RADIUS
-	draw_circle(knob, 38, Color(0.08, 0.1, 0.2, 0.75))
-	draw_circle(knob, 34, Color(0.85, 0.87, 0.95, 0.85 if _stick_finger >= 0 else 0.45))
-	draw_circle(knob + Vector2(-8, -10), 12, Color(1, 1, 1, 0.35))
+	_ring(knob, 34)
+	_cap(knob, 34, Color(0.78, 0.8, 0.86), active)
+	draw_circle(knob, 12, Color(0.6, 0.62, 0.7))
 	# 버튼
-	var colors := {InputFrame.A: Color(0.92, 0.22, 0.2), InputFrame.B: Color(0.2, 0.5, 0.95), InputFrame.C: Color(0.98, 0.75, 0.12)}
+	var colors := {InputFrame.A: Color(0.82, 0.2, 0.2), InputFrame.B: Color(0.18, 0.42, 0.85), InputFrame.C: Color(0.9, 0.68, 0.12)}
 	var labels := {InputFrame.A: "A", InputFrame.B: "B", InputFrame.C: "C"}
 	var roles: Dictionary = ATTACK_ROLES if attacking else DEFENSE_ROLES
 	var btns := _button_centers()
+	var held_mask := 0
+	for v in _button_fingers.values():
+		held_mask |= int(v)
 	for b in btns.keys():
-		var held: bool = _button_fingers.values().has(b) or (collector != null and collector.is_down(int(b)))
-		var c: Color = colors[b]
-		var ctr: Vector2 = btns[b] + (Vector2(0, 4) if held else Vector2.ZERO)
-		if not held:
-			draw_circle(btns[b] + Vector2(0, 7), BTN_RADIUS, Color(0, 0, 0, 0.35))
-		draw_circle(ctr, BTN_RADIUS, Color(c.darkened(0.35), 0.9))
-		draw_circle(ctr, BTN_RADIUS - 6, Color(c.lightened(0.15) if held else c, 0.88))
-		draw_circle(ctr + Vector2(-14, -18), BTN_RADIUS * 0.42, Color(1, 1, 1, 0.22))
-		draw_arc(ctr, BTN_RADIUS, 0, TAU, 64, Color(1, 1, 1, 0.8), 3.0)
-		draw_string(bold, ctr + Vector2(-60, 14), labels[b], HORIZONTAL_ALIGNMENT_CENTER, 120, 44, Color.WHITE)
-		draw_string(pix, ctr + Vector2(-70, BTN_RADIUS + 22), roles[b], HORIZONTAL_ALIGNMENT_CENTER, 140, 12, Color(1, 1, 1, 0.9))
+		var held: bool = (held_mask & int(b)) != 0 or (collector != null and collector.is_down(int(b)))
+		var ctr: Vector2 = btns[b] + (Vector2(0, 3) if held else Vector2.ZERO)
+		_ring(btns[b], BTN_RADIUS)
+		_cap(ctr, BTN_RADIUS, colors[b], held)
+		var fs := int(40 * btn_scale)
+		# 글자와 역할을 버튼 안에 함께(버튼끼리 라벨이 겹치지 않게)
+		draw_string(bold, ctr + Vector2(-60, fs * 0.2), labels[b], HORIZONTAL_ALIGNMENT_CENTER, 120, fs, Color(1, 1, 1, 0.95))
+		var rs := maxi(8, int(10 * btn_scale))
+		draw_string(pix, ctr + Vector2(-60, BTN_RADIUS * 0.58), roles[b], HORIZONTAL_ALIGNMENT_CENTER, 120, rs, Color(1, 1, 1, 0.85))
 	if scheme_b:
 		var slots := _slot_centers()
 		for m in slots.keys():
-			draw_circle(slots[m], SLOT_RADIUS, Color(0.35, 0.12, 0.55, 0.85))
-			draw_circle(slots[m], SLOT_RADIUS - 5, Color(0.62, 0.3, 0.95, 0.85))
-			draw_arc(slots[m], SLOT_RADIUS, 0, TAU, 40, Color(1, 0.85, 0.3, 0.9), 2.5)
-			draw_string(pix, slots[m] + Vector2(-40, 6), _slot_names[m], HORIZONTAL_ALIGNMENT_CENTER, 80, 13, Color.WHITE)
+			_ring(slots[m], SLOT_RADIUS)
+			_cap(slots[m], SLOT_RADIUS, Color(0.42, 0.25, 0.62), false)
+			draw_string(pix, slots[m] + Vector2(-40, 6), _slot_names[m], HORIZONTAL_ALIGNMENT_CENTER, 80, 12, Color.WHITE)
 
 
 func _process(_delta: float) -> void:

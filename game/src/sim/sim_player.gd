@@ -30,6 +30,11 @@ var gk_wall_until: int = 0
 # AI
 var ai_next: int = 0
 var ai_move: Vector2 = Vector2.ZERO
+## 11인 모드: 포메이션 기준 위치(u = 자기 골에서 전진 비율 0~1, v = 폭 비율 -1~1), 라인
+var home: Vector2 = Vector2.ZERO
+var line: String = ""
+var ai_target: Vector2 = Vector2.ZERO
+var ai_target_tick: int = -1000
 
 
 func busy(t: int) -> bool:

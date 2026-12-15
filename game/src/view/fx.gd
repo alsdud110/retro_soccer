@@ -81,6 +81,7 @@ func burst(pos: Vector3, color: Color, amount: int = 24, speed: float = 6.0, siz
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.albedo_texture = _soft_tex()
 	m.vertex_color_use_as_albedo = true
 	qm.material = m
 	p.mesh = qm
@@ -89,15 +90,78 @@ func burst(pos: Vector3, color: Color, amount: int = 24, speed: float = 6.0, siz
 	grad.set_color(1, Color(color, 0.0))
 	p.color_ramp = grad
 	p.position = pos
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(p)
 	p.emitting = true
 	get_tree().create_timer(life + 0.2).timeout.connect(p.queue_free)
 
 
-## 색종이(골)
+static var _soft: Texture2D
+
+
+## 부드러운 원형 입자 질감(사각형 입자 대신)
+static func _soft_tex() -> Texture2D:
+	if _soft == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		g.add_point(0.35, Color(1, 1, 1, 0.85))
+		var t := GradientTexture2D.new()
+		t.gradient = g
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = 64
+		t.height = 64
+		_soft = t
+	return _soft
+
+
+## 골 축하: 관중석 위 불꽃 + 금빛 반짝이 + 팀색 리본(종이 띠)
 func confetti(center: Vector3, colors: Array) -> void:
+	for i in 5:
+		var pos := center + Vector3(randf_range(-22, 22), randf_range(9, 15), randf_range(-38, -30))
+		var c: Color = colors[i % colors.size()]
+		var delay := i * 0.18
+		get_tree().create_timer(delay).timeout.connect(func() -> void:
+			burst(pos, c.lightened(0.3), 60, 9.0, 0.5, 1.3, -2.5)
+			burst(pos, Color(1, 0.9, 0.5), 20, 4.0, 0.35, 0.9, -1.0))
+	streamers(center + Vector3(0, 5, 2), colors)
+
+
+## 종이 리본: 가늘고 긴 조각이 회전하며 천천히 떨어진다
+func streamers(center: Vector3, colors: Array) -> void:
 	for c in colors:
-		burst(center + Vector3(randf_range(-6, 6), 6, randf_range(-3, 3)), c, 40, 7.0, 0.18, 2.2, -3.0)
+		var p := CPUParticles3D.new()
+		p.one_shot = true
+		p.amount = 36
+		p.lifetime = 3.0
+		p.explosiveness = 0.9
+		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		p.emission_box_extents = Vector3(9, 1, 5)
+		p.direction = Vector3(0, 1, 0)
+		p.spread = 60.0
+		p.initial_velocity_min = 2.0
+		p.initial_velocity_max = 5.0
+		p.gravity = Vector3(0, -2.2, 0)
+		p.damping_min = 1.0
+		p.damping_max = 2.0
+		p.angular_velocity_min = -360.0
+		p.angular_velocity_max = 360.0
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.045, 0.22)
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.albedo_color = c
+		qm.material = m
+		p.mesh = qm
+		p.position = center
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(p)
+		p.emitting = true
+		get_tree().create_timer(3.4).timeout.connect(p.queue_free)
 
 
 ## 잔상: 현재 스켈레톤 자세를 메시로 구워 반투명으로 잠시 남긴다.

@@ -36,8 +36,11 @@ tests/sim/command_recognizer_test.gd::test_i26_non_owned_tap_slides
 tests/sim/match_sim_test.gd::test_ai_match_ends_exactly_once_and_is_deterministic
 tests/sim/match_sim_test.gd::test_ball_wide_of_post_is_goal_kick_not_goal
 tests/sim/match_sim_test.gd::test_comet_special_fires_after_windup
+tests/sim/match_sim_test.gd::test_full_11v11_ai_match_completes_with_shape
+tests/sim/match_sim_test.gd::test_full_mode_kickoff_teams_in_own_half
 tests/sim/match_sim_test.gd::test_goal_counts_when_whole_ball_crosses_inside_frame
 tests/sim/match_sim_test.gd::test_pass_target_prefers_nearest_in_cone
+tests/sim/match_sim_test.gd::test_players_do_not_stack
 tests/sim/match_sim_test.gd::test_user_shot_from_close_range_goes_toward_goal
 tests/sim/sim_clock_test.gd::test_100ms_frame_gives_6_ticks_without_drop
 tests/sim/sim_clock_test.gd::test_250ms_frame_processes_8_and_drops_7

@@ -1,4 +1,4 @@
-// 잔디 + 경기장 선(셰이더로 그려 해상도와 무관하게 선명). 월드 좌표 x=길이, z=폭.
+// 잔디 + 경기장 선 + 바깥 트랙(셰이더로 그려 해상도와 무관하게 선명). 월드 좌표 x=길이, z=폭.
 shader_type spatial;
 render_mode diffuse_lambert, specular_disabled;
 
@@ -10,10 +10,16 @@ uniform float six_depth = 4.0;
 uniform float six_hw = 6.5;
 uniform float circle_r = 6.0;
 uniform float spot = 8.5;
-uniform float line_w = 0.13;
-uniform vec3 grass_a : source_color = vec3(0.20, 0.50, 0.17);
-uniform vec3 grass_b : source_color = vec3(0.24, 0.58, 0.20);
-uniform vec3 outside : source_color = vec3(0.17, 0.42, 0.15);
+uniform float arc_r = 5.0;
+uniform float line_w = 0.12;
+uniform float stripes = 12.0;                 // 길이 방향 깎은 줄 수
+uniform vec2 grass_half = vec2(36.0, 23.0);   // 잔디가 끝나는 곳(광고판 뒤)
+uniform vec3 grass_a : source_color = vec3(0.30, 0.43, 0.20);
+uniform vec3 grass_b : source_color = vec3(0.36, 0.50, 0.24);
+uniform vec3 grass_dry : source_color = vec3(0.42, 0.47, 0.25);
+uniform vec3 worn : source_color = vec3(0.36, 0.37, 0.23);
+uniform vec3 apron : source_color = vec3(0.50, 0.34, 0.27);
+uniform vec3 line_col : source_color = vec3(0.90, 0.90, 0.85);
 
 varying vec3 wpos;
 
@@ -23,6 +29,17 @@ void vertex() {
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash(i);
+	float b = hash(i + vec2(1.0, 0.0));
+	float c = hash(i + vec2(0.0, 1.0));
+	float d = hash(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
 float seg(float d, float aa) {
@@ -48,15 +65,36 @@ void fragment() {
 	float aa = max(fwidth(p.x), fwidth(p.y)) * 0.75;
 	float hl = pitch_l * 0.5;
 	float hw = pitch_w * 0.5;
-	bool inside = abs(p.x) <= hl + 0.5 && abs(p.y) <= hw + 0.5;
-	// 잔디 깎은 줄무늬 + 거친 점 무늬
-	float band = mod(floor((p.x + hl) / (pitch_l / 12.0)), 2.0);
+	// 큰 얼룩(색 변화)·중간 얼룩·잔결(가까이서만)
+	float n1 = vnoise(p * 0.06);
+	float n2 = vnoise(p * 0.27 + 7.3);
+	float n3 = vnoise(vec2(p.x * 9.0, p.y * 2.2));          // 깎은 방향 잔디결
+	float fine = mix(n3, 0.5, smoothstep(0.03, 0.12, aa));   // 멀면 평균으로
+	// 깎은 줄무늬(경계는 부드럽게)
+	float sw = pitch_l / stripes;
+	float sp = (p.x + hl) / sw;
+	float tri = abs(fract(sp * 0.5) - 0.5) * 2.0;
+	float ew = fwidth(sp) + 0.03;
+	float band = smoothstep(0.5 - ew, 0.5 + ew, tri);
 	vec3 g = mix(grass_a, grass_b, band);
-	if (!inside) {
-		g = outside;
+	g = mix(g, grass_dry, smoothstep(0.45, 0.9, n1) * 0.35);
+	g *= 0.9 + 0.12 * n1 + 0.06 * n2 + 0.1 * (fine - 0.5);
+	// 닳은 곳: 골문 앞·페널티 점·센터 서클
+	float wear = 0.0;
+	for (int s = -1; s <= 1; s += 2) {
+		float gx = float(s) * hl;
+		vec2 d = (p - vec2(gx - float(s) * six_depth * 0.4, 0.0)) / vec2(six_depth * 0.75, six_hw * 0.5);
+		wear = max(wear, 1.0 - smoothstep(0.25, 1.0, length(d)));
+		wear = max(wear, (1.0 - smoothstep(0.3, 1.6, length(p - vec2(gx - float(s) * spot, 0.0)))) * 0.7);
 	}
-	float n = hash(floor(p * 4.0)) * 0.08 + hash(floor(p * 1.3)) * 0.05;
-	g *= 0.94 + n;
+	wear = max(wear, (1.0 - smoothstep(0.4, circle_r * 0.45, length(p))) * 0.6);
+	wear = clamp(wear * (0.5 + 0.8 * n2), 0.0, 1.0);
+	g = mix(g, worn * (0.9 + 0.2 * n3), wear * 0.6);
+	// 광고판 뒤: 트랙
+	bool on_grass = abs(p.x) <= grass_half.x && abs(p.y) <= grass_half.y;
+	if (!on_grass) {
+		g = apron * (0.93 + 0.08 * n2 + 0.04 * (fine - 0.5));
+	}
 	// 선
 	float l = rect(p, vec2(-hl, -hw), vec2(hl, hw), aa);
 	if (abs(p.y) <= hw) {
@@ -73,23 +111,19 @@ void fragment() {
 		vec2 lo2 = vec2(min(gx, gx - sx * six_depth), -six_hw);
 		vec2 hi2 = vec2(max(gx, gx - sx * six_depth), six_hw);
 		l = max(l, rect(p, lo2, hi2, aa));
-		vec2 sp = vec2(gx - sx * spot, 0.0);
-		l = max(l, 1.0 - smoothstep(0.13 - aa, 0.13 + aa, length(p - sp)));
+		vec2 sp2 = vec2(gx - sx * spot, 0.0);
+		l = max(l, 1.0 - smoothstep(0.13 - aa, 0.13 + aa, length(p - sp2)));
 		// 페널티 아크(박스 밖 부분만)
-		float arc = seg(length(p - sp) - 5.0, aa);
 		if ((p.x - (gx - sx * box_depth)) * sx < 0.0) {
-			l = max(l, arc);
+			l = max(l, seg(length(p - sp2) - arc_r, aa));
 		}
 		// 코너 아크
-		for (int t = -1; t <= 1; t += 2) {
-			vec2 c = vec2(gx, float(t) * hw);
-			float ca = seg(length(p - c) - 1.0, aa);
-			if (abs(p.x) <= hl && abs(p.y) <= hw) {
-				l = max(l, ca);
-			}
+		if (abs(p.x) <= hl && abs(p.y) <= hw) {
+			l = max(l, seg(length(p - vec2(gx, -hw)) - 1.0, aa));
+			l = max(l, seg(length(p - vec2(gx, hw)) - 1.0, aa));
 		}
 	}
-	vec3 col = mix(g, vec3(0.95, 0.96, 0.93), l);
-	ALBEDO = col;
+	vec3 lc = line_col * (0.94 + 0.06 * n2);
+	ALBEDO = mix(g, lc, l * 0.95);
 	ROUGHNESS = 0.95;
 }

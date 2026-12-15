@@ -4,6 +4,7 @@
 |---|---|---|---|
 | Universal Base Characters [Standard] (Superhero_Male_FullBody) | Quaternius — https://quaternius.com/packs/universalbasecharacters.html (itch.io 무료 다운로드) | CC0 1.0 (`quaternius/LICENSE_CC0.txt`) | 선수 모델·리그 |
 | Universal Animation Library [Standard] (UAL1_Standard.glb) | Quaternius — https://quaternius.com/packs/universalanimationlibrary.html | CC0 1.0 | Idle·Jog·Sprint·Death·Hit·Dance 등 |
+| Universal Base Characters [Standard] — Hairstyles (Hair_Buzzed·SimpleParted·Long·Beard, T_Hair_1/2_BaseColor; Rigged to Head Bone glTF, 노멀맵 참조 제거) | Quaternius — https://quaternius.com/packs/universalbasecharacters.html | CC0 1.0 (`quaternius/LICENSE_CC0.txt`) | 선수 머리카락·수염 (`quaternius/hair/`) |
 | Press Start 2P | Google Fonts (github.com/google/fonts, ofl/pressstart2p) | SIL OFL 1.1 (`fonts/OFL_PressStart2P.txt`) | 점수판·HUD |
 | Russo One | Google Fonts (ofl/russoone) | SIL OFL 1.1 (`fonts/OFL_RussoOne.txt`) | 배너·버튼 글자 |
 

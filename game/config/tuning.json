@@ -83,6 +83,11 @@
     "reach_stand": 1.0,
     "reach_dive": 2.5
   },
+  "full": {
+    "length": 105.0, "width": 68.0, "box_depth": 16.5, "box_half_width": 20.16,
+    "walk_speed": 7.6, "dash_speed": 9.6, "accel": 55.0,
+    "match_seconds": 180, "shoot_range": 25.0
+  },
   "ui": {
     "show_charge_meter": false
   }

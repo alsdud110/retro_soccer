@@ -107,3 +107,56 @@ func test_comet_special_fires_after_windup() -> void:
 	for i in 20:
 		s.step(InputFrame.make(1))
 	assert_str(s.ball.special_kind).is_equal("comet")
+
+
+func test_full_11v11_ai_match_completes_with_shape() -> void:
+	var t := Tuning.load_from()
+	t.data["full"]["match_seconds"] = 40
+	var a := MatchSim.new(t, 11, -1, 11)
+	var b := MatchSim.new(t, 11, -1, 11)
+	assert_int(a.players.size()).is_equal(22)
+	assert_float(a.L).is_equal(105.0)
+	var guard := 0
+	var out_of_bounds := 0
+	while not a.ended and guard < 60 * 200:
+		a.step()
+		b.step()
+		guard += 1
+		if guard % 60 == 0:
+			for p in a.players:
+				if absf(p.pos.x) > a.L * 0.5 + 2.1 or absf(p.pos.y) > a.W * 0.5 + 1.6:
+					out_of_bounds += 1
+	assert_bool(a.ended).is_true()
+	assert_int(a.state_hash()).is_equal(b.state_hash())
+	assert_int(out_of_bounds).is_equal(0)
+	var ends := 0
+	for e in a.event_log:
+		if e["type"] == "match_end":
+			ends += 1
+	assert_int(ends).is_equal(1)
+	assert_int(int(a.stats["kicks"])).is_greater(10)
+
+
+func test_full_mode_kickoff_teams_in_own_half() -> void:
+	var s := MatchSim.new(Tuning.load_from(), 2, 0, 11)
+	for i in 60:
+		s.step(InputFrame.make())
+	for p in s.players:
+		if p.team == 0:
+			assert_float(p.pos.x).is_less_equal(1.0)
+		else:
+			assert_float(p.pos.x).is_greater_equal(-1.0)
+	assert_object(s.controlled()).is_not_null()
+	assert_int(s.controlled().team).is_equal(0)
+
+
+func test_players_do_not_stack() -> void:
+	var s := MatchSim.new(Tuning.load_from(), 5, -1, 11)
+	for i in 60 * 30:
+		s.step()
+	var close := 0
+	for i in s.players.size():
+		for j in range(i + 1, s.players.size()):
+			if s.players[i].pos.distance_to(s.players[j].pos) < 0.5:
+				close += 1
+	assert_int(close).is_less_equal(1)

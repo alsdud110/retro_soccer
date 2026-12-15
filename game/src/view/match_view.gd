@@ -25,7 +25,11 @@ var fx: Fx
 var stadium: Stadium
 var cam: Camera3D
 var wide: bool = false
+var team_size: int = 11
+var attract: bool = true          ## 타이틀 뒤 AI 대 AI 시연
+var settings: Dictionary = {"cam": "NORMAL", "ctrl": "A", "btn": 100, "gfx": "MID", "fps": false}
 
+var _world: Node3D
 var _models: Array[PlayerModel] = []
 var _ball: MeshInstance3D
 var _ball_mat: ShaderMaterial
@@ -40,69 +44,142 @@ var _zoom_target := Vector3.ZERO
 var _echo_t: float = 0.0
 var _shot_frames: int = 0
 var _excite_hold: float = 0.0
+var _time_scale: float = 1.0
+var _hitstop: float = 0.0
+var _slowmo: float = 0.0
+var _slowmo_scale: float = 1.0
+var _args: PackedStringArray
+var _ev_shot: String = ""
+var _ev_shot_frames: int = 0
+var _ev_shot_done: Dictionary = {}
 
 
 func _ready() -> void:
+	_args = OS.get_cmdline_user_args()
 	_setup_input_actions()
 	tuning = Tuning.load_from()
 	if not tuning.is_ok():
 		push_error("tuning 로드 실패: %s" % tuning.error)
 	clock = SimClock.from_tuning(tuning)
-	_create_sim()
-	stadium = Stadium.new()
-	add_child(stadium)
-	stadium.build(sim, [teams[0]["kit"]["shirt"], teams[1]["kit"]["shirt"]])
-	_apply_quality()
-	_build_actors()
-	fx = Fx.new()
-	add_child(fx)
-	fx.cam = cam
+	_load_settings()
 	sfx = Sfx.new()
 	add_child(sfx)
 	sfx.start_crowd()
 	sfx.set_crowd_excitement(0.2)
+	cam = Camera3D.new()
+	cam.fov = 38
+	cam.far = 500
+	add_child(cam)
+	cam.current = true
+	fx = Fx.new()
+	add_child(fx)
+	fx.cam = cam
 	hud = Hud.new()
 	add_child(hud)
 	hud.build(teams)
-	hud.again_pressed.connect(_restart_match)
-	hud.cam_pressed.connect(func() -> void: wide = not wide)
-	hud.ctrl_pressed.connect(func() -> void:
-		touch.scheme_b = not touch.scheme_b
-		hud.ctrl_btn.text = "CTRL B" if touch.scheme_b else "CTRL A")
+	hud.apply_settings(settings)
+	hud.again_pressed.connect(func() -> void: _start(team_size, false))
+	hud.start_pressed.connect(func(n: int) -> void: _start(n, false))
+	hud.settings_changed.connect(_on_setting)
 	var tl := CanvasLayer.new()
 	tl.layer = 4
 	add_child(tl)
 	touch = TouchControls.new()
 	touch.collector = collector
 	tl.add_child(touch)
+	var n := 3 if _args.has("--mode=2v2") else 11
+	if _args.has("--autoplay"):
+		hud.hide_title()
+		_start(n, true)
+	elif _args.has("--play"):
+		hud.hide_title()
+		_start(n, false)
+	else:
+		_start(11, true)   # 타이틀 뒤 시연 경기
+	_apply_all_settings()
 	print("[GAME] boot ok | godot=%s | renderer=%s | os=%s" % [
 		Engine.get_version_info().string, RenderingServer.get_current_rendering_method(), OS.get_name()])
 
 
-## 모바일 품질: 3D 해상도 축소(레트로 질감 겸), 그림자 지도 축소, 글로우 끔
-func _apply_quality() -> void:
-	var mobile := OS.has_feature("mobile") or OS.get_cmdline_user_args().has("--mobile-quality")
-	if not mobile:
-		return
+## 경기 생성(모드 전환 시 경기장·선수 다시 만듦)
+func _start(n: int, demo: bool) -> void:
+	team_size = n
+	attract = demo
+	var seed_value := 4242 if _args.has("--autoplay") else int(Time.get_unix_time_from_system()) % 100000
+	sim = MatchSim.new(tuning, seed_value, -1 if demo else 0, n)
+	hud.hide_end()
+	if _world != null:
+		_world.queue_free()
+	_models.clear()
+	_world = Node3D.new()
+	add_child(_world)
+	stadium = Stadium.new()
+	_world.add_child(stadium)
+	stadium.build(sim, [teams[0]["kit"]["shirt"], teams[1]["kit"]["shirt"]])
+	_build_actors()
+	hud.radar.L = sim.L
+	hud.radar.W = sim.W
+	hud.radar.visible = n >= 11 and not hud.title_visible()
+	_cam_pos = Vector3(0, 12, sim.W * 0.5 + 20)
+	_apply_all_settings()
+
+
+# ---------------- 설정 ----------------
+
+const SETTINGS_PATH := "user://settings.cfg"
+
+
+func _load_settings() -> void:
+	if OS.has_feature("mobile"):
+		settings["gfx"] = "MID"
+	else:
+		settings["gfx"] = "HIGH"
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		for k in settings.keys():
+			settings[k] = cf.get_value("game", k, settings[k])
+	for a in _args:
+		if a.begins_with("--gfx="):
+			settings["gfx"] = a.trim_prefix("--gfx=").to_upper()
+		if a.begins_with("--btn="):
+			settings["btn"] = int(a.trim_prefix("--btn="))
+		if a == "--ctrl=B":
+			settings["ctrl"] = "B"
+
+
+func _on_setting(key: String, value: Variant) -> void:
+	settings[key] = value
+	var cf := ConfigFile.new()
+	for k in settings.keys():
+		cf.set_value("game", k, settings[k])
+	cf.save(SETTINGS_PATH)
+	_apply_all_settings()
+
+
+## 그래픽 품질: 3D 해상도·그림자·글로우. UI(2D)는 항상 원해상도.
+func _apply_all_settings() -> void:
+	wide = settings["cam"] == "WIDE"
+	if touch != null:
+		touch.scheme_b = settings["ctrl"] == "B"
+		touch.btn_scale = float(settings["btn"]) / 100.0
+	var mobile := OS.has_feature("mobile")
 	var vp := get_viewport()
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-	vp.scaling_3d_scale = 0.55
-	RenderingServer.directional_shadow_atlas_set_size(1024, true)
-	stadium.sun.directional_shadow_max_distance = 45.0
-	var we: WorldEnvironment = stadium.find_children("*", "WorldEnvironment", false, false)[0]
-	we.environment.glow_enabled = false
-
-
-func _create_sim() -> void:
-	var autoplay := OS.get_cmdline_user_args().has("--autoplay")
-	sim = MatchSim.new(tuning, 4242 if autoplay else int(Time.get_unix_time_from_system()) % 100000, -1 if autoplay else 0)
+	var level: int = {"LOW": 0, "MID": 1, "HIGH": 2}.get(settings["gfx"], 1)
+	var scales: Array = [0.5, 0.65, 0.85] if mobile else [0.6, 0.8, 1.0]
+	vp.scaling_3d_scale = scales[level]
+	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096][level], true)
+	if stadium != null:
+		if stadium.has_method("set_quality"):
+			stadium.call("set_quality", level)
+		else:
+			stadium.sun.shadow_enabled = level > 0
+	if hud != null:
+		hud.apply_settings(settings)
 
 
 func _restart_match() -> void:
-	_create_sim()
-	hud.hide_end()
-	for m in _models:
-		m.set_mood("")
+	_start(team_size, false)
 
 
 # ---------------- 입력 ----------------
@@ -139,7 +216,19 @@ func _setup_input_actions() -> void:
 
 func _process(delta: float) -> void:
 	collector.poll_devices()
-	var steps := clock.advance(delta)
+	# 히트스톱·슬로모션(View 시간만 조절, sim 틱 결과는 같다)
+	var ts := 1.0
+	if _hitstop > 0.0:
+		_hitstop -= delta
+		ts = 0.0
+	elif _slowmo > 0.0:
+		_slowmo -= delta
+		ts = _slowmo_scale
+	_time_scale = ts
+	if hud.title_visible() or hud._settings.visible and not attract:
+		if not attract:
+			ts = 0.0
+	var steps := clock.advance(delta * ts)
 	for i in steps:
 		sim.step(collector.make_frame())
 		_consume_events()
@@ -149,6 +238,17 @@ func _process(delta: float) -> void:
 
 func _debug_capture() -> void:
 	_shot_frames += 1
+	if _ev_shot != "":
+		_ev_shot_frames -= 1
+		if _ev_shot_frames <= 0:
+			for a in _args:
+				if a.begins_with("--event-shots="):
+					get_viewport().get_texture().get_image().save_png("%s/ev_%s.png" % [a.trim_prefix("--event-shots="), _ev_shot])
+					print("[GAME] event shot %s" % _ev_shot)
+			_ev_shot_done[_ev_shot] = true
+			if _ev_shot == "goal" and _args.has("--quit-after-goal"):
+				get_tree().quit()
+			_ev_shot = ""
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shots=") and _shot_frames % 300 == 0:
 			var n := _shot_frames / 300
@@ -165,6 +265,10 @@ func _debug_capture() -> void:
 
 func _consume_events() -> void:
 	for e in sim.events:
+		var et: String = e["type"]
+		if et in ["special", "goal", "save", "kickoff"] and not _ev_shot_done.has(et) and _ev_shot == "":
+			_ev_shot = et
+			_ev_shot_frames = 50 if et == "goal" else (14 if et != "kickoff" else 2)
 		if OS.is_debug_build() and e["type"] in ["kick", "switch", "special", "goal", "match_end"]:
 			print("[GAME] ev %s" % str(e))
 		match e["type"]:
@@ -175,17 +279,23 @@ func _consume_events() -> void:
 				if kp.is_gk and kind == "pass":
 					anim_kind = "throw"
 				_models[kp.id].trigger(anim_kind, float(e["speed"]) / 20.0)
+				if kind == "shoot":
+					_hitstop = 0.05
+					_shake = maxf(_shake, 0.12)
 				sfx.play("kick_hard" if kind == "shoot" else "kick", -2.0 if kind == "pass" else 0.0, randf_range(0.92, 1.08))
 			"shot":
 				_excite_hold = 1.2
 				if e.get("special", "") == "comet":
 					sfx.play("special_hit", 2.0)
-					_shake = 0.5
-					hud.flash(0.5, Color(1, 0.6, 0.2))
+					_shake = 0.7
+					_hitstop = 0.12
+					_slow(0.45, 0.6)
+					hud.flash(0.55, Color(1, 0.6, 0.2))
 					fx.burst(_v3(sim.ball.pos), SPECIAL_COLORS["comet"], 40, 9.0, 0.2, 0.5, -4.0)
 			"special":
 				var sp := sim.get_player(int(e["id"]))
 				var sname: String = e["name"]
+				_hitstop = 0.08
 				hud.cutin(SPECIAL_NAMES.get(sname, "SPECIAL"), "%s  No.%d" % [teams[sp.team]["code"], sp.number])
 				hud.flash(0.35, SPECIAL_COLORS.get(sname, Color.WHITE))
 				sfx.play("special", 0.0)
@@ -198,9 +308,19 @@ func _consume_events() -> void:
 				_zoom_t = 0.9
 				_zoom_target = Vector3(target.pos.x, 1.0, target.pos.y)
 			"save":
+				var gk := sim.get_player(int(e["id"]))
 				sfx.play("catch")
-				sfx.play("crowd_ooh", -3.0)
-				hud.banner("SAVE!", Color(0.6, 1.0, 0.7), 1.0, 72)
+				sfx.play("crowd_ooh", -1.0)
+				var diving := gk.gk_diving or gk.gk_state == "DOWN"
+				if diving:
+					hud.banner("SUPER SAVE!", Color(0.55, 1.0, 0.7), 1.3, 80)
+					_slow(0.4, 0.55)
+					_zoom_t = 0.8
+					_zoom_target = Vector3(gk.pos.x, 1.0, gk.pos.y)
+					fx.burst(_v3(sim.ball.pos), Color(1, 1, 0.85), 22, 5.0, 0.3, 0.45, -3.0)
+					_shake = maxf(_shake, 0.25)
+				else:
+					hud.banner("SAVE!", Color(0.6, 1.0, 0.7), 1.0, 64)
 			"post":
 				sfx.play("post")
 				sfx.play("crowd_ooh", -2.0)
@@ -215,9 +335,11 @@ func _consume_events() -> void:
 				stadium.net_hit(1.0 if team == 0 else -1.0, _v3(sim.ball.pos))
 				stadium.set_excite(1.0)
 				_excite_hold = 4.0
-				hud.banner("GOAL!!", Color(1, 0.88, 0.25), 2.2, 120)
-				hud.flash(0.6)
-				fx.confetti(Vector3(sim.ball.pos.x * 0.8, 0, 0), [teams[team]["kit"]["shirt"], teams[team]["kit"]["shirt2"], Color.WHITE])
+				hud.banner("GOAL!!", Color(1, 0.88, 0.25), 2.4, 120)
+				hud.flash(0.5, Color(1, 0.95, 0.7))
+				_slow(0.35, 0.9)
+				_shake = 0.4
+				fx.confetti(Vector3(sim.ball.pos.x * 0.85, 0, 0), [teams[team]["kit"]["shirt"], teams[team]["kit"]["shirt2"], Color.WHITE])
 				_zoom_t = 1.6
 				_zoom_target = _v3(sim.ball.pos)
 				for m_i in _models.size():
@@ -251,7 +373,15 @@ func _consume_events() -> void:
 				_show_end(str(e["reason"]))
 
 
+func _slow(scale: float, secs: float) -> void:
+	_slowmo_scale = scale
+	_slowmo = maxf(_slowmo, secs)
+
+
 func _show_end(reason: String) -> void:
+	if attract:
+		_start(team_size, true)
+		return
 	var title := "DRAW"
 	if sim.score[0] > sim.score[1]:
 		title = "%s WIN!" % teams[0]["code"]
@@ -267,11 +397,13 @@ func _v3(p: Vector3) -> Vector3:
 
 
 func _build_actors() -> void:
+	var look_rng := RandomNumberGenerator.new()
+	look_rng.seed = 98
 	for p in sim.players:
 		var m := PlayerModel.new()
-		add_child(m)
+		_world.add_child(m)
 		var t: Dictionary = teams[p.team]
-		m.setup(t["gk"] if p.is_gk else t["kit"], p.number, p.is_gk)
+		m.setup(t["gk"] if p.is_gk else t["kit"], p.number, p.is_gk, PlayerModel.random_look(look_rng))
 		_models.append(m)
 	_ball = MeshInstance3D.new()
 	var bs := SphereMesh.new()
@@ -283,7 +415,7 @@ func _build_actors() -> void:
 	_ball_mat = ShaderMaterial.new()
 	_ball_mat.shader = BALL_SHADER
 	_ball.material_override = _ball_mat
-	add_child(_ball)
+	_world.add_child(_ball)
 	_ball_shadow = MeshInstance3D.new()
 	var sh := CylinderMesh.new()
 	sh.top_radius = 0.2
@@ -296,14 +428,9 @@ func _build_actors() -> void:
 	shm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ball_shadow.material_override = shm
 	_ball_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_ball_shadow)
+	_world.add_child(_ball_shadow)
 	_cursor = _arrow(Color(1, 0.92, 0.2), 96)
 	_target = _arrow(Color(1, 1, 1, 0.85), 64)
-	cam = Camera3D.new()
-	cam.fov = 36
-	cam.far = 400
-	add_child(cam)
-	cam.current = true
 
 
 func _arrow(c: Color, size: int) -> Label3D:
@@ -317,7 +444,7 @@ func _arrow(c: Color, size: int) -> Label3D:
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
 	l.render_priority = 10
-	add_child(l)
+	_world.add_child(l)
 	return l
 
 
@@ -325,10 +452,20 @@ func _arrow(c: Color, size: int) -> Label3D:
 
 func _render(delta: float) -> void:
 	var h := sim.holder()
+	var ad := delta * _time_scale
 	for i in sim.players.size():
 		var p := sim.players[i]
-		_models[i].update_from(p, sim.tick, delta, h == p)
-	_effects(delta)
+		var m := _models[i]
+		# 애니메이션 LOD: 화면 밖 = 2, 먼 선수 = 1
+		var wp := Vector3(p.pos.x, 1.0, p.pos.y)
+		if not cam.is_position_in_frustum(wp):
+			m.lod = 2
+		elif wp.distance_to(cam.global_position) > 34.0:
+			m.lod = 1
+		else:
+			m.lod = 0
+		m.update_from(p, sim.tick, ad, h == p)
+	_effects(ad)
 	# 볼
 	var b := sim.ball
 	var bp := _v3(b.pos)
@@ -362,6 +499,8 @@ func _render(delta: float) -> void:
 			_target.visible = true
 			_target.position = Vector3(tgt.pos.x, 2.45, tgt.pos.y)
 	touch.attacking = sim.team_has_ball(sim.user_team) if sim.user_team >= 0 else true
+	touch.visible = not attract and not hud.title_visible()
+	_update_radar()
 	_camera(delta)
 	# 관중
 	_excite_hold = maxf(_excite_hold - delta, 0.0)
@@ -370,7 +509,7 @@ func _render(delta: float) -> void:
 	stadium.set_excite(ex)
 	sfx.set_crowd_excitement(ex)
 	stadium.update(delta)
-	fx.update(delta)
+	fx.update(ad)
 	# HUD
 	hud.set_score(sim.score)
 	var secs := int(ceil(sim.clock_ticks / 60.0))
@@ -385,7 +524,9 @@ func _render(delta: float) -> void:
 		hint = "GK BALL: B THROW / C KICK"
 	elif me != null and h == me and me.action == "restart_hold":
 		hint = "RESTART: A SHOOT / B PASS / C LOB"
-	hud.info.text = hint + ("\n%d FPS" % Engine.get_frames_per_second())
+	if settings["fps"]:
+		hint += "\n%d FPS" % Engine.get_frames_per_second()
+	hud.info.text = hint
 	hud.update(delta)
 
 
@@ -423,6 +564,11 @@ func _camera(delta: float) -> void:
 	if wide:
 		hgt = 13.0
 		dist = 27.0
+	if sim.full:
+		# 22명: 조금 높고 멀리, 폭 방향 추적 범위 확대
+		fz = clampf(b.pos.y * 0.55, -sim.W * 0.3, sim.W * 0.3)
+		hgt = 9.5 if not wide else 15.0
+		dist = 20.0 if not wide else 30.0
 	if b.pos.z > 3.0:
 		hgt += 2.0
 		dist += 3.0
@@ -444,3 +590,21 @@ func _camera(delta: float) -> void:
 		_shake = maxf(_shake - delta, 0.0)
 		shake = Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.5
 	cam.look_at_from_position(_cam_pos + shake, _cam_look, Vector3.UP)
+
+
+func _update_radar() -> void:
+	var r := hud.radar
+	if not r.visible:
+		return
+	r.dots.clear()
+	var me := sim.controlled()
+	for p in sim.players:
+		if p.sent_off:
+			continue
+		var c: Color = teams[p.team]["kit"]["shirt"]
+		if p.is_gk:
+			c = teams[p.team]["gk"]["shirt"]
+		r.dots.append([p.pos, c, p == me])
+	r.ball_pos = Vector2(sim.ball.pos.x, sim.ball.pos.y)
+	r.view_rect = Rect2(Vector2(_cam_look.x - 22.0, _cam_look.z - 14.0), Vector2(44.0, 24.0))
+	r.queue_redraw()

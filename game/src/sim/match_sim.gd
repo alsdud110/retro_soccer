@@ -82,12 +82,27 @@ var _last_dir_tick: int = -100
 var _prev_dir: int = 0
 var _possession_team: int = -1
 var _ai_special_next: Array[int] = [0, 0]
+## 팀 인원(GK 포함). 3 = 2대2 시험 모드, 11 = 정규 모드
+var team_size: int = 3
+var full: bool = false
+var _team_cache: Array = [[], []]
+var _field_cache: Array = [[], []]
+var _auto_switch_next: int = 0
+## 4-4-2 기준 위치 [u, v, 번호, 라인]
+const FORMATION_442: Array = [
+	[0.02, 0.0, 1, "GK"],
+	[0.20, 0.62, 2, "DF"], [0.16, 0.22, 4, "DF"], [0.16, -0.22, 5, "DF"], [0.20, -0.62, 3, "DF"],
+	[0.42, 0.66, 7, "MF"], [0.37, 0.2, 6, "MF"], [0.37, -0.2, 8, "MF"], [0.42, -0.66, 11, "MF"],
+	[0.60, 0.18, 9, "FW"], [0.62, -0.18, 10, "FW"],
+]
 
 
-func _init(p_tuning: Tuning = null, seed_value: int = 1, p_user_team: int = 0) -> void:
+func _init(p_tuning: Tuning = null, seed_value: int = 1, p_user_team: int = 0, p_team_size: int = 3) -> void:
 	tuning = p_tuning if p_tuning != null else Tuning.load_from()
 	rng.seed = seed_value
 	user_team = p_user_team
+	team_size = 11 if p_team_size >= 11 else 3
+	full = team_size == 11
 	_configure()
 	_build_players()
 	ball.colliders = _goal_colliders()
@@ -128,20 +143,47 @@ func _configure() -> void:
 	gk_reach_stand = float(_v("gk.reach_stand", gk_reach_stand)); gk_reach_dive = float(_v("gk.reach_dive", gk_reach_dive))
 	curve_window = _ms("input.curve_window_ms", 200); curve_accel_val = float(_v("input.curve_accel", 6.0))
 	curve_ticks_len = _ms("input.curve_duration_ms", 700); dash_window = _ms("input.dash_double_window_ms", 250)
+	if full:
+		# 정규 모드: 105×68, 빠른 아케이드 템포
+		L = float(_v("full.length", 105.0)); W = float(_v("full.width", 68.0))
+		box_depth = float(_v("full.box_depth", 16.5)); box_hw = float(_v("full.box_half_width", 20.16))
+		walk_speed = float(_v("full.walk_speed", 7.6)); dash_speed = float(_v("full.dash_speed", 9.6))
+		accel = float(_v("full.accel", 55.0))
+		clock_ticks = int(_v("full.match_seconds", 180)) * 60
+		ai_shoot_range = float(_v("full.shoot_range", 25.0))
 
 
 func _build_players() -> void:
 	var id := 0
 	for team in 2:
-		for i in 3:
+		for i in team_size:
 			var p := SimPlayer.new()
 			p.id = id
 			p.team = team
 			p.is_gk = i == 0
 			p.number = 1 if i == 0 else 8 + i
+			if full:
+				var f: Array = FORMATION_442[i]
+				p.home = Vector2(f[0], f[1])
+				p.number = f[2]
+				p.line = f[3]
 			p.role = "gk" if p.is_gk else ""
 			players.append(p)
 			id += 1
+	_rebuild_team_cache()
+
+
+func _rebuild_team_cache() -> void:
+	for t in 2:
+		var all: Array[SimPlayer] = []
+		var fld: Array[SimPlayer] = []
+		for p in players:
+			if p.team == t and not p.sent_off:
+				all.append(p)
+				if not p.is_gk:
+					fld.append(p)
+		_team_cache[t] = all
+		_field_cache[t] = fld
 
 
 func _goal_colliders() -> Array[Dictionary]:
@@ -189,12 +231,9 @@ func holder() -> SimPlayer:
 	return null
 
 
+## 팀 선수 목록(캐시, 읽기 전용으로 쓸 것)
 func team_players(team: int, include_gk: bool = true) -> Array[SimPlayer]:
-	var out: Array[SimPlayer] = []
-	for p in players:
-		if p.team == team and not p.sent_off and (include_gk or not p.is_gk):
-			out.append(p)
-	return out
+	return _team_cache[team] if include_gk else _field_cache[team]
 
 
 func gk_of(team: int) -> SimPlayer:
@@ -691,6 +730,7 @@ func _foul(by: SimPlayer, victim: SimPlayer, d: Vector2) -> void:
 	_emit("foul", {"id": by.id, "victim": victim.id, "card": card})
 	if card == "red":
 		by.sent_off = true
+		_rebuild_team_cache()
 		by.pos = Vector2(0, W * 0.5 + 6.0)
 		if controlled_id == by.id:
 			_switch_player(by.team)
@@ -827,13 +867,41 @@ func _move_players() -> void:
 			var g := own_goal(p.team)
 			p.pos.x = clampf(p.pos.x, minf(g.x, g.x + attack_sign(p.team) * box_depth), maxf(g.x, g.x + attack_sign(p.team) * box_depth))
 			p.pos.y = clampf(p.pos.y, -box_hw, box_hw)
+	_separate()
 
+
+## 선수끼리 겹침 방지(부드러운 밀어내기). 태클 중인 선수는 제외.
+func _separate() -> void:
+	var n := players.size()
+	const MIN_D := 0.85
+	for i in n:
+		var a := players[i]
+		if a.sent_off or a.action in ["slide", "sweep"]:
+			continue
+		for j in range(i + 1, n):
+			var b := players[j]
+			if b.sent_off or b.action in ["slide", "sweep"]:
+				continue
+			var d := b.pos - a.pos
+			var l2 := d.length_squared()
+			if l2 >= MIN_D * MIN_D:
+				continue
+			var l := sqrt(l2)
+			var dir := d / l if l > 0.001 else Vector2(1, 0).rotated(float(i * 7 + j))
+			var push := (MIN_D - l) * 0.5
+			a.pos -= dir * push
+			b.pos += dir * push
 
 # ---------------- 필드 AI (§4.1, §4.2) ----------------
 
 func _ai_tick() -> void:
 	for team in 2:
-		_assign_roles(team)
+		if full:
+			_assign_roles_full(team)
+		else:
+			_assign_roles(team)
+	if full and user_team >= 0:
+		_auto_switch()
 	for p in players:
 		if p.sent_off or p.is_gk:
 			continue
@@ -877,16 +945,19 @@ func _ai_field(p: SimPlayer) -> void:
 	var b2 := ball2()
 	var sign := attack_sign(p.team)
 	match p.role:
+		"support", "runner", "form", "press":
+			if full:
+				_ai_off_ball(p)
+				return
+			var c0 := h.pos if h != null else b2
+			var side0: float = -1.0 if c0.y > 0 else 1.0
+			var tgt0 := Vector2(c0.x + sign * 11.0, clampf(c0.y + side0 * 9.0, -W * 0.4, W * 0.4))
+			tgt0.x = clampf(tgt0.x, -L * 0.45, L * 0.45)
+			_ai_go(p, tgt0, 1.2)
 		"carrier":
 			if tick >= p.ai_next:
 				p.ai_next = tick + ai_decision
 				_ai_carrier(p)
-		"support":
-			var c := h.pos if h != null else b2
-			var side: float = -1.0 if c.y > 0 else 1.0
-			var tgt := Vector2(c.x + sign * 11.0, clampf(c.y + side * 9.0, -W * 0.4, W * 0.4))
-			tgt.x = clampf(tgt.x, -L * 0.45, L * 0.45)
-			_ai_go(p, tgt, 1.2)
 		"chaser":
 			var tgt2 := b2 + Vector2(ball.vel.x, ball.vel.y) * minf(p.pos.distance_to(b2) / walk_speed, 0.6)
 			if h != null:
@@ -936,6 +1007,8 @@ func _ai_carrier(p: SimPlayer) -> void:
 		return
 	if nd < 3.0 and rng.randf() < ai_special_prob:
 		_special(p, SLOT_GHOST, Vector2.ZERO, false)
+		return
+	if full and _ai_full_pass(p, nd):
 		return
 	var ahead := nearest != null and (nearest.pos - p.pos).dot(Vector2(attack_sign(p.team), 0)) > 0 and nd < 3.0
 	if ahead:
@@ -1018,6 +1091,8 @@ func _ai_positioning(setup: bool) -> void:
 
 func _formation_spot(p: SimPlayer) -> Vector2:
 	var sign := attack_sign(p.team)
+	if full:
+		return _formation_spot_full(p)
 	var idx := p.number - 9  # 0 또는 1
 	var spot := Vector2(-sign * (8.0 + idx * 4.0), -6.0 if idx == 0 else 6.0)
 	if phase == Phase.RESTART and not restart.is_empty():
@@ -1351,6 +1426,10 @@ func _setup_kickoff(team: int) -> void:
 		p.facing = Vector2(sign, 0.0)
 	var field := team_players(team, false)
 	var taker: SimPlayer = field[0] if not field.is_empty() else null
+	if full:
+		for q in field:
+			if q.number == 9:
+				taker = q
 	if taker == null:
 		_end("RESTART_IMPOSSIBLE_POC")
 		return
@@ -1413,3 +1492,233 @@ func state_hash() -> int:
 	for p in players:
 		parts.append(p.pos.snapped(Vector2.ONE * 1e-3))
 	return hash(str(parts))
+
+
+# ---------------- 11인 모드 AI ----------------
+
+## 공의 전진 비율(0 = 자기 골, 1 = 상대 골)
+func _ball_u(team: int) -> float:
+	return clampf((ball.pos.x * attack_sign(team) + L * 0.5) / L, 0.0, 1.0)
+
+
+func _u_to_x(team: int, u: float) -> float:
+	return attack_sign(team) * (u * L - L * 0.5)
+
+
+## 역할: 공격 = carrier / support(가까운 2명) / runner(침투 1명) / form,
+##       수비 = chaser(도달 최단) / press(두 번째, 길목 차단) / form
+func _assign_roles_full(team: int) -> void:
+	var h := holder()
+	var field := team_players(team, false)
+	if field.is_empty():
+		return
+	var b2 := ball2()
+	if h != null and h.team == team:
+		var near: Array = []
+		var runner: SimPlayer = null
+		var best_run := -INF
+		for p in field:
+			if p == h:
+				p.role = "carrier"
+				continue
+			p.role = "form"
+			near.append([p.pos.distance_squared_to(h.pos), p])
+			if p.line == "FW" or (p.line == "MF" and absf(p.home.y) > 0.5):
+				# 침투: 공보다 앞에 있고 공과 너무 멀지 않은 공격수
+				var ahead := (p.pos.x - h.pos.x) * attack_sign(team)
+				var s := ahead - absf(p.pos.y - h.pos.y) * 0.3 - (0.0 if p.line == "FW" else 6.0)
+				if s > best_run and p.pos.distance_to(h.pos) < 35.0:
+					best_run = s
+					runner = p
+		near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		var n := 0
+		for e in near:
+			var q: SimPlayer = e[1]
+			if q == runner:
+				continue
+			q.role = "support"
+			n += 1
+			if n >= 2:
+				break
+		if runner != null:
+			runner.role = "runner"
+		return
+	# 수비·루즈볼
+	var target := b2 + Vector2(ball.vel.x, ball.vel.y) * 0.3
+	var cur: SimPlayer = null
+	for p in field:
+		if p.role == "chaser":
+			cur = p
+	var best: SimPlayer = null
+	var second: SimPlayer = null
+	var bt := INF
+	var st := INF
+	for p in field:
+		var t := _time_to(p, target)
+		if t < bt:
+			second = best
+			st = bt
+			best = p
+			bt = t
+		elif t < st:
+			second = p
+			st = t
+	if cur == null or cur.sent_off or bt < _time_to(cur, target) - 0.3:
+		cur = best
+	for p in field:
+		p.role = "form"
+	cur.role = "chaser"
+	var press: SimPlayer = second if second != cur else best
+	if press != null and press != cur and h != null:
+		press.role = "press"
+
+
+## 포메이션 목표 위치(공 위치·공수 상황에 따라 블록 이동). 6틱마다 갱신(판단 비용 절감).
+func _formation_target(p: SimPlayer) -> Vector2:
+	if tick - p.ai_target_tick < 6 and p.ai_target_tick >= 0:
+		return p.ai_target
+	var team := p.team
+	var bu := _ball_u(team)
+	var attacking := team_has_ball(team)
+	var shift := (bu - 0.5) * 0.55 + (0.1 if attacking else -0.04)
+	var u := clampf(p.home.x + shift, 0.05, 0.9)
+	if not attacking:
+		# 수비 라인은 공보다 앞으로 나가지 않는다
+		u = minf(u, bu + (0.02 if p.line == "DF" else 0.12))
+	if p.line == "DF":
+		u = minf(u, 0.62)
+	var width := 1.0 if attacking else 0.72
+	var y := p.home.y * width * W * 0.45
+	y += (ball.pos.y - y) * (0.18 if attacking else 0.32)
+	var tgt := Vector2(_u_to_x(team, u), clampf(y, -W * 0.47, W * 0.47))
+	if not attacking and p.line != "FW":
+		# 근처 상대 공격수를 골 쪽에서 마크
+		var g := own_goal(team)
+		var mark: SimPlayer = null
+		var md := 9.0
+		for o in team_players(1 - team, false):
+			var d := o.pos.distance_to(tgt)
+			if d < md:
+				md = d
+				mark = o
+		if mark != null:
+			var goal_side := mark.pos + (g - mark.pos).normalized() * 2.0
+			tgt = tgt.lerp(goal_side, 0.6)
+	p.ai_target = tgt
+	p.ai_target_tick = tick
+	return tgt
+
+
+func _ai_off_ball(p: SimPlayer) -> void:
+	var h := holder()
+	var sign := attack_sign(p.team)
+	if h == null and p.role in ["support", "runner"]:
+		_ai_go(p, _formation_target(p), 1.2)
+		return
+	match p.role:
+		"support":
+			# 패스 각도 만들기: 볼 보유자 옆·앞 대각선, 상대가 없는 쪽
+			var c := h.pos
+			var side: float = 1.0 if p.pos.y >= c.y else -1.0
+			var fwd: float = 7.0 if p.home.x > 0.3 else -4.0
+			var tgt := Vector2(c.x + sign * fwd, c.y + side * 10.0)
+			tgt.y = clampf(tgt.y, -W * 0.46, W * 0.46)
+			tgt.x = clampf(tgt.x, -L * 0.48, L * 0.48)
+			_ai_go(p, tgt, 1.5)
+		"runner":
+			# 수비 뒷공간 침투(오프사이드 없음 — 아케이드)
+			var c2 := h.pos
+			var gx := goal_center(p.team).x
+			var run_x := c2.x + sign * 18.0
+			run_x = clampf(run_x * sign, -L * 0.5, absf(gx) - 6.0) * sign
+			var lane := p.home.y * W * 0.25
+			_ai_go(p, Vector2(run_x, lane), 1.0)
+			if p.pos.distance_to(h.pos) > 6.0:
+				p.dashing = false
+		"press":
+			# 공과 자기 골 사이 길목
+			var g := own_goal(p.team)
+			var b2 := ball2()
+			_ai_go(p, b2 + (g - b2).normalized() * 5.0, 0.8)
+		_:
+			_ai_go(p, _formation_target(p), 1.2)
+
+
+## 사용자 팀 수비 시 공에 가장 빨리 닿는 선수로 자동 전환(쿨다운 0.6초)
+func _auto_switch() -> void:
+	if tick < _auto_switch_next or team_has_ball(user_team):
+		return
+	var me := controlled()
+	if me != null and me.busy(tick):
+		return
+	var b2 := ball2()
+	var best: SimPlayer = null
+	var bt := INF
+	for p in team_players(user_team, false):
+		var t := _time_to(p, b2)
+		if t < bt:
+			bt = t
+			best = p
+	if best == null or best == me:
+		return
+	var my_t := _time_to(me, b2) if me != null else INF
+	if my_t - bt > 0.5:
+		_set_controlled(best.id)
+		_auto_switch_next = tick + 36
+
+
+## 킥오프·재개 위치(11인)
+func _formation_spot_full(p: SimPlayer) -> Vector2:
+	var team := p.team
+	if phase == Phase.RESTART and not restart.is_empty():
+		var rp: Vector2 = restart["pos"]
+		p.ai_target_tick = -1000
+		var tgt := _formation_target(p)
+		if p.team != restart["team"] and tgt.distance_to(rp) < 9.15:
+			tgt = rp + (tgt - rp).normalized() * 9.15
+		return tgt
+	# 킥오프: 자기 진영 안
+	var u := minf(p.home.x, 0.46)
+	var y := p.home.y * W * 0.42
+	if team == kickoff_team and p.line == "FW" and p.number == 10:
+		return Vector2(-attack_sign(team) * 0.8, 1.5)
+	return Vector2(_u_to_x(team, u), y)
+
+
+## 11인 모드 패스 판단: 압박 시 탈출 패스, 침투 선수에게 스루 패스, 앞선 동료에게 전진 패스
+func _ai_full_pass(p: SimPlayer, nd: float) -> bool:
+	var sign := attack_sign(p.team)
+	var best: SimPlayer = null
+	var best_s := -INF
+	for q in team_players(p.team, false):
+		if q == p:
+			continue
+		var d := q.pos.distance_to(p.pos)
+		if d < 6.0 or d > 38.0:
+			continue
+		var blocked := false
+		for o in team_players(1 - p.team):
+			if _seg_dist(p.pos, q.pos, o.pos) < 1.8:
+				blocked = true
+				break
+		if blocked:
+			continue
+		var gain := (q.pos.x - p.pos.x) * sign
+		var s := gain - d * 0.15 + (8.0 if q.role == "runner" else 0.0)
+		if s > best_s:
+			best_s = s
+			best = q
+	if best == null:
+		return false
+	var pressed := nd < 3.5
+	var chance := 0.85 if pressed else (0.45 if best_s > 10.0 else 0.12)
+	if rng.randf() > chance:
+		return false
+	if best.role == "runner" and best_s > 12.0:
+		# 스루 패스: 달리는 앞 공간으로
+		var lead := best.pos + Vector2(sign * 6.0, 0.0)
+		var dist := p.pos.distance_to(lead)
+		_kick(p, "pass", 80.0 if dist < 22.0 else 320.0, (lead - p.pos).normalized(), false, false)
+	else:
+		_kick_ai_pass(p, best)
+	return true
