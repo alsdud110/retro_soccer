@@ -110,6 +110,8 @@ func _process(delta: float) -> void:
 
 func _consume_events() -> void:
 	for e in sim.events:
+		if OS.is_debug_build() and e["type"] in ["kick", "switch", "dash", "special", "goal", "match_end"]:
+			print("[GAME] ev %s" % str(e))
 		match e["type"]:
 			"goal":
 				_show_banner("GOAL!", TEAM_COLORS[int(e["team"])].lightened(0.3))
