@@ -70,7 +70,12 @@
     "reaction_ms": 200,
     "special_prob": 0.15,
     "shoot_range": 22.0,
-    "tackle_prob": 0.35
+    "tackle_prob": 0.35,
+    "pass_error_deg": 5.0,
+    "pass_error_pressed_deg": 9.0,
+    "long_error_deg": 7.0,
+    "pass_speed_jitter": 0.15,
+    "mishit_prob": 0.12
   },
   "gk": {
     "reaction_ms": 200,

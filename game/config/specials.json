@@ -1,0 +1,290 @@
+{
+ "KOR": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "TIGER COMET"
+ },
+ "JPN": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "ghost",
+  "name": "SAKURA GHOST"
+ },
+ "CHN": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "sweep",
+  "name": "DRAGON CYCLONE"
+ },
+ "IRN": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "wall",
+  "name": "PERSIAN WALL"
+ },
+ "SAU": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "FALCON COMET"
+ },
+ "AUS": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "ghost",
+  "name": "BOOMERANG GHOST"
+ },
+ "QAT": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "wall",
+  "name": "PEARL WALL"
+ },
+ "ARG": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "ghost",
+  "name": "TANGO GHOST"
+ },
+ "BRA": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "SAMBA COMET"
+ },
+ "URU": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "wall",
+  "name": "CELESTE WALL"
+ },
+ "COL": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "CONDOR COMET"
+ },
+ "ECU": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "sweep",
+  "name": "ANDES CYCLONE"
+ },
+ "USA": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "EAGLE COMET"
+ },
+ "CAN": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "sweep",
+  "name": "MAPLE CYCLONE"
+ },
+ "MEX": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "AZTEC COMET"
+ },
+ "CRC": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "sweep",
+  "name": "VOLCANO CYCLONE"
+ },
+ "JAM": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "ghost",
+  "name": "REGGAE GHOST"
+ },
+ "ENG": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "wall",
+  "name": "LION WALL"
+ },
+ "SCO": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "sweep",
+  "name": "HIGHLAND CYCLONE"
+ },
+ "FRA": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "ghost",
+  "name": "ROOSTER GHOST"
+ },
+ "GER": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "wall",
+  "name": "STEEL WALL"
+ },
+ "ESP": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "ghost",
+  "name": "MATADOR GHOST"
+ },
+ "ITA": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "wall",
+  "name": "CATENACCIO WALL"
+ },
+ "NED": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "sweep",
+  "name": "ORANGE CYCLONE"
+ },
+ "POR": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "NAVIGATOR COMET"
+ },
+ "BEL": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "comet",
+  "name": "DEVIL COMET"
+ },
+ "SRB": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "sweep",
+  "name": "WHITE EAGLE CYCLONE"
+ },
+ "CRO": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "ghost",
+  "name": "CHECKER GHOST"
+ },
+ "DEN": {
+  "set": [
+   "ghost",
+   "sweep",
+   "wall"
+  ],
+  "signature": "sweep",
+  "name": "VIKING CYCLONE"
+ },
+ "MAR": {
+  "set": [
+   "comet",
+   "sweep",
+   "wall"
+  ],
+  "signature": "wall",
+  "name": "ATLAS WALL"
+ },
+ "SEN": {
+  "set": [
+   "comet",
+   "ghost",
+   "wall"
+  ],
+  "signature": "ghost",
+  "name": "TERANGA GHOST"
+ },
+ "NGA": {
+  "set": [
+   "comet",
+   "ghost",
+   "sweep"
+  ],
+  "signature": "comet",
+  "name": "GREEN EAGLE COMET"
+ }
+}

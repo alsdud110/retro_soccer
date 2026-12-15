@@ -22,6 +22,13 @@ uniform vec3 worn : source_color = vec3(0.34, 0.40, 0.21);
 uniform vec3 apron : source_color = vec3(0.46, 0.30, 0.24);
 uniform vec3 line_col : source_color = vec3(0.92, 0.93, 0.90);
 uniform float sheen = 0.2;    // 보는 방향에 따른 줄무늬 강조(잔디결 반사)
+// 잔디 타일(반복, 밝기·색 결만 곱한다) + 골문 앞·센터 마모 데칼(한 번만, clamp)
+uniform sampler2D grass_tile : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D goal_wear : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D center_wear : source_color, filter_linear_mipmap, repeat_disable;
+uniform float tile_m = 4.0;        // 타일 한 장 크기(m)
+uniform float tile_gain = 1.5;     // 타일 결 강조(원본 대비가 낮다)
+uniform float decal_gain = 0.8;
 
 varying vec3 wpos;
 
@@ -85,17 +92,25 @@ void fragment() {
 	vec3 g = mid + (mix(grass_a, grass_b, band) - mid) * k;
 	g = mix(g, grass_dry, smoothstep(0.5, 0.95, n1) * 0.25);
 	g *= 0.94 + 0.08 * n1 + 0.05 * n2 + 0.08 * (fine - 0.5);
-	// 닳은 곳: 골문 앞·페널티 점·센터 서클
+	// 잔디 타일 결: 평균색(마지막 밉)으로 나눠 기존 색은 유지
+	vec3 tl = texture(grass_tile, p / tile_m).rgb;
+	vec3 tm = textureLod(grass_tile, vec2(0.5), 10.0).rgb;
+	g *= max(vec3(1.0) + (tl / max(tm, vec3(0.01)) - 1.0) * tile_gain, vec3(0.0));
+	// 닳은 곳: 페널티 점(절차) + 골문 앞·센터 서클(데칼, 이미지 가로 = 골라인 방향)
 	float wear = 0.0;
+	vec4 dc = vec4(0.0);
 	for (int s = -1; s <= 1; s += 2) {
 		float gx = float(s) * hl;
-		vec2 d = (p - vec2(gx - float(s) * six_depth * 0.4, 0.0)) / vec2(six_depth * 0.75, six_hw * 0.5);
-		wear = max(wear, 1.0 - smoothstep(0.25, 1.0, length(d)));
 		wear = max(wear, (1.0 - smoothstep(0.3, 1.6, length(p - vec2(gx - float(s) * spot, 0.0)))) * 0.7);
+		vec2 du = vec2(p.y / (six_hw * 2.2), (p.x - (gx - float(s) * six_depth * 0.45)) / (six_depth * 2.6)) + 0.5;
+		vec4 d = texture(goal_wear, du);
+		dc = mix(dc, d, d.a);
 	}
-	wear = max(wear, (1.0 - smoothstep(0.4, circle_r * 0.45, length(p))) * 0.6);
+	vec4 cw = texture(center_wear, p / (circle_r * 1.6) + 0.5);
+	dc = mix(dc, cw, cw.a);
 	wear = clamp(wear * (0.5 + 0.8 * n2), 0.0, 1.0);
 	g = mix(g, worn * (0.92 + 0.16 * n3), wear * 0.45);
+	g = mix(g, dc.rgb, clamp(dc.a * decal_gain, 0.0, 1.0));
 	// 광고판 뒤: 트랙
 	bool on_grass = abs(p.x) <= grass_half.x && abs(p.y) <= grass_half.y;
 	if (!on_grass) {

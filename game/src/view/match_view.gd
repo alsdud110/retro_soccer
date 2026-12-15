@@ -32,6 +32,11 @@ var cam: Camera3D
 var wide: bool = false
 var team_size: int = 11
 var attract: bool = true          ## 타이틀 뒤 AI 대 AI 시연
+var _tour: Tournament              ## 진행 중인 토너먼트(단판이면 null)
+var _picker: CountrySelect
+var _tui: TournamentUI
+var _poss: Array[int] = [0, 0]
+var _half_banner: bool = false    ## 팀별 공 소유 틱(점유율)
 var settings: Dictionary = {"cam": "NORMAL", "ctrl": "A", "btn": 100, "gfx": "MID", "sound": true, "fps": false}
 
 var _world: Node3D
@@ -45,6 +50,10 @@ var _cam_pos := Vector3(0, 11, 20)
 var _cam_look := Vector3.ZERO
 var _shake: float = 0.0
 var _zoom_t: float = 0.0
+const CINE_SECS := 1.3     ## 필살기 연출 길이(실시간 초)
+const CINE_SLOW := 0.25    ## 연출 중 경기 속도
+var _cine_t: float = 0.0
+var _cine_id: int = -1
 var _zoom_target := Vector3.ZERO
 var _echo_t: float = 0.0
 var _shot_frames: int = 0
@@ -92,8 +101,10 @@ func _ready() -> void:
 	hud.set_dev(_args.has("--dev"))
 	if _args.has("--open-settings"):
 		hud._settings.visible = true
-	hud.again_pressed.connect(func() -> void: _start(team_size, false))
-	hud.start_pressed.connect(func(n: int) -> void: _start(n, false))
+	hud.start_pressed.connect(func(n: int) -> void:
+		_tour = null
+		_start(n, false))
+	_build_menus()
 	hud.settings_changed.connect(_on_setting)
 	var tl := CanvasLayer.new()
 	tl.layer = 4
@@ -122,7 +133,12 @@ func _start(n: int, demo: bool) -> void:
 	attract = demo
 	var seed_value := 4242 if _args.has("--autoplay") else int(Time.get_unix_time_from_system()) % 100000
 	sim = MatchSim.new(tuning, seed_value, -1 if demo else 0, n)
-	hud.hide_end()
+	_poss = [0, 0]
+	for i in 2:
+		if teams[i].has("specials"):
+			sim.allowed_specials[i] = teams[i]["specials"]
+	if teams[0].has("specials"):
+		touch.set_specials(teams[0]["specials"], str(teams[0]["signature"]))
 	if _world != null:
 		_world.queue_free()
 	_models.clear()
@@ -162,8 +178,6 @@ func _load_settings() -> void:
 			settings["gfx"] = a.trim_prefix("--gfx=").to_upper()
 		if a.begins_with("--btn="):
 			settings["btn"] = int(a.trim_prefix("--btn="))
-		if a == "--ctrl=B":
-			settings["ctrl"] = "B"
 		if a.begins_with("--cam="):
 			settings["cam"] = a.trim_prefix("--cam=").to_upper()
 
@@ -184,7 +198,6 @@ func _apply_all_settings() -> void:
 	if CAM_PRESETS.has(settings["cam"]) and not wide:
 		cam_preset = settings["cam"]
 	if touch != null:
-		touch.scheme_b = settings["ctrl"] == "B"
 		touch.btn_scale = float(settings["btn"]) / 100.0
 	var mobile := OS.has_feature("mobile")
 	var vp := get_viewport()
@@ -255,6 +268,9 @@ func _process(delta: float) -> void:
 	var steps := clock.advance(delta * ts)
 	for i in steps:
 		sim.step(collector.make_frame())
+		var h := sim.holder()
+		if h != null and not attract:
+			_poss[h.team] += 1
 		_consume_events()
 	_render(delta)
 	_debug_capture()
@@ -290,9 +306,12 @@ func _debug_capture() -> void:
 func _consume_events() -> void:
 	for e in sim.events:
 		var et: String = e["type"]
-		if et in ["special", "goal", "save", "kickoff"] and not _ev_shot_done.has(et) and _ev_shot == "":
-			_ev_shot = et
+		var shot_key := et + ("_" + str(e["kind"]) if et == "restart" else "")
+		if shot_key in ["special", "goal", "save", "kickoff", "restart_throw_in", "restart_corner", "half_time", "penalty"] and not _ev_shot_done.has(shot_key) and _ev_shot == "":
+			_ev_shot = shot_key
 			_ev_shot_frames = 50 if et == "goal" else (14 if et != "kickoff" else 2)
+			if et == "restart":
+				_ev_shot_frames = 85   # 키커가 자리 잡고 공을 든 모습
 		if OS.is_debug_build() and e["type"] in ["kick", "switch", "special", "goal", "match_end"]:
 			print("[GAME] ev %s" % str(e))
 		match e["type"]:
@@ -300,7 +319,7 @@ func _consume_events() -> void:
 				var kp := sim.get_player(int(e["id"]))
 				var kind: String = e["kind"]
 				var anim_kind := "shot" if kind == "shoot" else ("pass" if kind == "pass" else "kick")
-				if kp.is_gk and kind == "pass":
+				if (kp.is_gk and kind == "pass") or kind == "throw_in":
 					anim_kind = "throw"
 				_models[kp.id].trigger(anim_kind, float(e["speed"]) / 20.0)
 				if kind == "shoot":
@@ -316,7 +335,11 @@ func _consume_events() -> void:
 			"special":
 				var sp := sim.get_player(int(e["id"]))
 				var sname: String = e["name"]
-				hud.cutin(SPECIAL_NAMES.get(sname, "SPECIAL"), "%s  No.%d" % [teams[sp.team]["code"], sp.number])
+				var st: Dictionary = teams[sp.team]
+				var title: String = SPECIAL_NAMES.get(sname, "SPECIAL")
+				if st.get("signature", "") == sname:   # 국가 대표 기술은 고유 이름
+					title = str(st["signature_name"])
+				hud.cutin(title, "%s  No.%d" % [st["code"], sp.number])
 				sprfx.special_card(sname)
 				hud.flash(0.2, SPECIAL_COLORS.get(sname, Color.WHITE))
 				_models[sp.id].set_flash(1.0)
@@ -327,13 +350,11 @@ func _consume_events() -> void:
 				spfx.start(sname, Vector3(target.pos.x, 0, target.pos.y), teams[sp.team]["kit"]["shirt"])
 				var cp := SpecialFx.camera_profile(sname)
 				_hitstop = float(cp["hitstop"])
-				_zoom_t = float(cp["zoom_secs"])
-				_zoom_fov = float(cp["zoom_fov"])
-				_zoom_pull = float(cp["zoom_pull"])
 				_shake = maxf(_shake, float(cp["shake"]))
-				if float(cp["slowmo_secs"]) > 0.0:
-					_slow(float(cp["slowmo_scale"]), float(cp["slowmo_secs"]))
-				_zoom_target = Vector3(target.pos.x, 1.0, target.pos.y)
+				# 기술 쓰는 선수에게 카메라를 당기고 슬로모션 → 풀리면서 경기 계속
+				_cine_id = target.id
+				_cine_t = CINE_SECS
+				_slow(CINE_SLOW, CINE_SECS - 0.3)
 			"save":
 				var gk := sim.get_player(int(e["id"]))
 				sfx.play("catch")
@@ -366,7 +387,7 @@ func _consume_events() -> void:
 				sfx.play("net")
 				sfx.play("crowd_cheer", 2.0)
 				sfx.play("whistle_long", -4.0)
-				stadium.net_hit(1.0 if team == 0 else -1.0, _v3(sim.ball.pos))
+				stadium.net_hit(sim.attack_sign(team), _v3(sim.ball.pos))
 				stadium.set_excite(1.0)
 				_excite_hold = 4.0
 				hud.banner("GOAL!!", Color(1, 0.88, 0.25), 2.4, 120)
@@ -392,8 +413,23 @@ func _consume_events() -> void:
 			"out":
 				sfx.play("whistle", -6.0)
 				hud.banner(String(e["kind"]).replace("_", " ").to_upper(), Color(0.95, 0.95, 1.0), 1.0, 56)
+			"offside":
+				sfx.play("whistle")
+				hud.banner("OFFSIDE!", Color(1, 0.85, 0.3), 1.3, 80)
+			"penalty":
+				sfx.play("whistle_long", -2.0)
+				sfx.play("crowd_ooh")
+				hud.banner("PENALTY KICK", Color.WHITE, 1.8, 80)
+			"half_time":
+				sfx.play("whistle_end")
+				hud.banner("HALF TIME", Color.WHITE, 2.4, 80)
+				_half_banner = true
 			"kickoff":
 				sfx.play("whistle", -3.0)
+				if _half_banner:   # 하프타임 직후 킥오프는 HALF TIME 배너를 그대로 둔다
+					_half_banner = false
+				else:
+					hud.banner("KICK OFF", Color.WHITE, 1.2, 80)
 				for m in _models:
 					m.set_mood("")
 			"losstime":
@@ -404,7 +440,13 @@ func _consume_events() -> void:
 			"match_end":
 				sfx.play("whistle_end")
 				stadium.set_excite(0.8)
-				_show_end(str(e["reason"]))
+				hud.banner("FULL TIME", Color.WHITE, 1.6, 80)
+				var ended := sim
+				var reason := str(e["reason"])
+				# 배너가 지나간 뒤 종료 화면. 그 사이 새 경기가 시작됐으면 무시.
+				get_tree().create_timer(1.6).timeout.connect(func() -> void:
+					if sim == ended:
+						_show_end(reason))
 
 
 func _slow(scale: float, secs: float) -> void:
@@ -416,12 +458,130 @@ func _show_end(reason: String) -> void:
 	if attract:
 		_start(team_size, true)
 		return
-	var title := "DRAW"
-	if sim.score[0] > sim.score[1]:
-		title = "%s WIN!" % teams[0]["code"]
-	elif sim.score[1] > sim.score[0]:
-		title = "%s WIN!" % teams[1]["code"]
-	hud.show_end(title, "FULL TIME  %s %d - %d %s\n(%s)" % [teams[0]["code"], sim.score[0], sim.score[1], teams[1]["code"], reason])
+	var g0: int = sim.score[0]
+	var g1: int = sim.score[1]
+	var pk: Array = []
+	if _tour != null:
+		var res := _tour.record_user_result(g0, g1)
+		pk = res["pk"]
+		_tour.save()
+	var won := g0 > g1 or (pk.size() == 2 and int(pk[0]) > int(pk[1]))
+	var lost := g1 > g0 or (pk.size() == 2 and int(pk[1]) > int(pk[0]))
+	_tui.show_result({"codes": [teams[0]["code"], teams[1]["code"]], "score": [g0, g1], "pk": pk,
+		"stats": _match_stats(), "result": "victory" if won else ("defeat" if lost else "draw"),
+		"tournament": _tour != null, "reason": reason})
+
+
+## 결과 화면 통계(0번 = 사람 팀)
+func _match_stats() -> Dictionary:
+	var total := maxi(_poss[0] + _poss[1], 1)
+	var p0 := roundi(100.0 * _poss[0] / total)
+	var st: Dictionary = sim.stats
+	return {"POSSESSION": ["%d%%" % p0, "%d%%" % (100 - p0)], "SHOTS": st["shots"], "SAVES": st["saves"],
+		"FOULS": st["fouls"], "SPECIALS": st["specials"]}
+
+
+# ---------------- 메뉴 흐름(단판·토너먼트) ----------------
+
+func _build_menus() -> void:
+	var sl := CanvasLayer.new()
+	sl.layer = 6   # HUD 배너 위
+	add_child(sl)
+	_picker = CountrySelect.new()
+	_picker.visible = false
+	sl.add_child(_picker)
+	_tui = TournamentUI.new()
+	sl.add_child(_tui)
+	hud.kickoff_pressed.connect(func() -> void:
+		_tour = null
+		_picker.open(false))
+	hud.tournament_pressed.connect(func() -> void:
+		var saved := Tournament.load_saved()
+		if saved != null:
+			_tui.show_menu(saved)
+		else:
+			_picker.open(true))
+	_tui.new_tournament.connect(_picker.open.bind(true))
+	_tui.to_title.connect(_to_title)
+	_picker.cancelled.connect(_to_title)
+	_picker.picked.connect(func(e: Dictionary) -> void:
+		var codes: Array[String] = []
+		for t in TeamData.load_all():
+			codes.append(str(t["code"]))
+		_tour = Tournament.create(codes, str(e["code"]), int(Time.get_unix_time_from_system()))
+		_tour.save()
+		_tui.show_hub(_tour))
+	_tui.play_pressed.connect(func(opp: String, caption: String) -> void:
+		_tour = _tui.tour
+		_picker.show_vs(UiKit.entry(_tour.user_code), UiKit.entry(opp), caption))
+	_picker.finished.connect(func(mine: Dictionary, opp: Dictionary) -> void:
+		teams = [mine, opp]
+		hud.set_teams(teams)
+		_start(11, false)
+		if _tour != null:   # 조별리그는 무승부 인정, 토너먼트는 연장(V골) 후 승부차기
+			sim.extra_time_enabled = bool(_tour.next_user_match().get("knockout", false)))
+	_tui.result_closed.connect(func(act: String) -> void:
+		if act == "again":
+			_start(11, false)
+		elif act == "title":
+			_to_title()
+		elif _tour.stage() == "CHAMPION":
+			_tui.show_champion(_tour.user_code)
+		else:
+			_tui.show_hub(_tour))
+	_dev_menu_args()
+
+
+func _to_title() -> void:
+	hud.show_title()
+	_start(11, true)
+
+
+## 개발용 화면 바로가기(스크린샷·확인용). 저장 파일은 건드리지 않는다.
+func _dev_menu_args() -> void:
+	for a in _args:
+		if a == "--open-picker":
+			hud.hide_title()
+			_picker.open(false)
+		elif a.begins_with("--pick="):
+			hud.hide_title()
+			_picker.open(false)
+			_picker.pick_code(a.trim_prefix("--pick="))
+		elif a.begins_with("--tour-wins="):   # KOR로 N경기 이긴 대회 현황
+			hud.hide_title()
+			var codes: Array[String] = []
+			for t in TeamData.load_all():
+				codes.append(str(t["code"]))
+			var t := Tournament.create(codes, "KOR", 77)
+			for i in int(a.trim_prefix("--tour-wins=")):
+				if t.next_user_match().is_empty():
+					break
+				t.record_user_result(2, 1)
+			if t.stage() == "CHAMPION":
+				_tui.show_champion(t.user_code)
+			else:
+				_tui.show_hub(t)
+		elif a == "--tour-ai-match":   # 토너먼트 1경기를 AI끼리 10배속으로 → 결과 화면까지 흐름 확인
+			hud.hide_title()
+			var codes: Array[String] = []
+			for t in TeamData.load_all():
+				codes.append(str(t["code"]))
+			_tour = Tournament.create(codes, "KOR", 77)
+			_picker.finished.connect(func(_m: Dictionary, _o: Dictionary) -> void:
+				sim.user_team = -1
+				Engine.time_scale = 10.0, CONNECT_ONE_SHOT)
+			_tui.result_closed.connect(func(_a: String) -> void: print("[GAME] tour stage %s" % _tour.stage_label()))
+			_picker.show_vs(UiKit.entry("KOR"), UiKit.entry(str(_tour.next_user_match()["opp"])), _tour.stage_label())
+		elif a.begins_with("--setpiece="):   # 스로인·코너·페널티 장면 바로 만들기(AI 시연 경기에서)
+			hud.hide_title()
+			var kind := a.trim_prefix("--setpiece=")
+			(func() -> void:   # 시연 경기가 만들어진 뒤
+				var pos := {"throw_in": Vector2(10.0, sim.W * 0.5), "corner": Vector2(sim.L * 0.5, sim.W * 0.5)}.get(kind, sim.penalty_spot(1)) as Vector2
+				sim._setup_restart(kind, 0, pos)).call_deferred()
+		elif a == "--tour-result":
+			hud.hide_title()
+			_tui.show_result({"codes": ["KOR", "BRA"], "score": [1, 1], "pk": [5, 4], "result": "victory", "tournament": true, "reason": "EXTRA_DRAW_POC",
+				"stats": {"POSSESSION": ["52%", "48%"], "SHOTS": [9, 7], "SAVES": [3, 4], "FOULS": [2, 3], "SPECIALS": [2, 1]}})
 
 
 # ---------------- 월드 ----------------
@@ -563,7 +723,7 @@ func _render(delta: float) -> void:
 	# HUD
 	hud.set_score(sim.score)
 	var secs := int(ceil(sim.clock_ticks / 60.0))
-	var period := "1ST"
+	var period := "1ST" if sim.half == 1 else "2ND"
 	if sim.in_losstime:
 		period = "LOSS TIME"
 	elif sim.in_extra:
@@ -624,7 +784,7 @@ func _camera(delta: float) -> void:
 	var h := sim.holder()
 	var dir_x := 0.0
 	if h != null:
-		dir_x = 1.0 if h.team == 0 else -1.0
+		dir_x = sim.attack_sign(h.team)
 	elif b.vel.length() > 3.0:
 		dir_x = signf(b.vel.x)
 	_cam_ahead = lerpf(_cam_ahead, dir_x * float(pr["ahead"]), clampf(delta * 1.2, 0.0, 1.0))
@@ -641,8 +801,19 @@ func _camera(delta: float) -> void:
 		var k := clampf(_zoom_t / 0.4, 0.0, 1.0)
 		want_look = want_look.lerp(_zoom_target, minf(_zoom_pull, 0.5) * k)
 		fov = lerpf(fov, maxf(_zoom_fov, fov * 0.8), k)
+	# 필살기 연출: 선수 가까이(0.15초에 다가가고 마지막 0.4초에 돌아옴)
+	var cine_k := 0.0
+	if _cine_t > 0.0:
+		_cine_t -= delta
+		var tp := sim.get_player(_cine_id)
+		if tp != null:
+			var tgt := Vector3(tp.pos.x, 1.0, tp.pos.y)
+			cine_k = smoothstep(0.0, 1.0, clampf((CINE_SECS - _cine_t) / 0.15, 0.0, 1.0) * clampf(_cine_t / 0.4, 0.0, 1.0))
+			want_look = want_look.lerp(tgt, cine_k)
+			want_pos = want_pos.lerp(tgt + Vector3(0.0, 2.4, 5.5), cine_k)
+			fov = lerpf(fov, 34.0, cine_k)
 	# 데드존 + 부드러운 추적(작은 공 움직임엔 카메라가 덜 흔들림)
-	var rate := clampf(delta * 2.6, 0.0, 1.0)
+	var rate := clampf(delta * lerpf(2.6, 12.0, cine_k), 0.0, 1.0)
 	_cam_pos = _cam_pos.lerp(want_pos, rate)
 	_cam_look = _cam_look.lerp(want_look, rate)
 	cam.fov = lerpf(cam.fov, fov, rate)

@@ -9,7 +9,9 @@ const SLOT_COMET: int = 3    # A+B 슛형
 const SLOT_GHOST: int = 6    # B+C 공격보조형
 const SLOT_SWEEP: int = 5    # A+C 수비형
 const SLOT_WALL: int = 7     # A+B+C GK형
+const SLOT_NAMES: Dictionary = {SLOT_COMET: "comet", SLOT_GHOST: "ghost", SLOT_SWEEP: "sweep", SLOT_WALL: "wall"}
 const DT: float = 1.0 / 60.0
+const BLOCK_SPEED: float = 15.0   ## 이 속도(m/s) 넘는 상대 공은 트래핑 대신 굴절
 
 var tuning: Tuning
 var rng := RandomNumberGenerator.new()
@@ -34,6 +36,15 @@ var pass_info: Dictionary = {}
 var curve_watch: Dictionary = {}
 var restart: Dictionary = {}
 var kickoff_team: int = 0
+var half: int = 1                     ## 1 전반, 2 후반(연장은 in_extra)
+var sides_swapped: bool = false       ## 후반: 진영 교대
+var _half_ticks: int = 0              ## 남은 시간이 이 값이 되면 하프타임
+var _first_kickoff: int = 0
+var offside_watch: Dictionary = {}
+var _shot_in_flight: bool = false     ## 마지막 킥이 슛(막히면 굴절)    ## 킥 순간 오프사이드 위치였던 동료 {"team", "ids"}
+var extra_time_enabled: bool = true   ## false면 정규시간 무승부로 끝(조별리그)
+## 팀별 쓸 수 있는 필살기(국가별 조합). 능력치는 모든 팀 동일.
+var allowed_specials: Array[PackedStringArray] = [PackedStringArray(["comet", "ghost", "sweep", "wall"]), PackedStringArray(["comet", "ghost", "sweep", "wall"])]
 var stats: Dictionary = {"shots": [0, 0], "saves": [0, 0], "fouls": [0, 0], "specials": [0, 0], "kicks": 0}
 
 # 조정값
@@ -53,11 +64,15 @@ var trap_height: float = 1.4
 var kick_retouch: int = 10
 var dash_retouch: int = 15
 var restart_setup: int = 90
+var half_pause: int = 120   ## 하프타임 추가 정지(틱)
 var restart_timeout: int = 300
 var goal_pause: int = 120
 var ai_decision: int = 9
 var ai_reaction: int = 12
 var ai_special_prob: float = 0.15
+## AI 패스 실수: x 기본 각도 오차(°), y 압박(3m 안 상대) 시 추가, z 롱볼 추가, w 세기 오차 비율
+var ai_pass_error := Vector4(5.0, 9.0, 7.0, 0.15)
+var ai_mishit_prob: float = 0.12   ## 가끔 크게 빗맞음(±35°, 30% 세게)
 var ai_shoot_range: float = 22.0
 var ai_tackle_prob: float = 0.35
 var gk_reaction: int = 12
@@ -106,7 +121,9 @@ func _init(p_tuning: Tuning = null, seed_value: int = 1, p_user_team: int = 0, p
 	_configure()
 	_build_players()
 	ball.colliders = _goal_colliders()
+	_half_ticks = clock_ticks / 2
 	kickoff_team = 0
+	_first_kickoff = 0
 	_setup_kickoff(kickoff_team)
 
 
@@ -135,6 +152,8 @@ func _configure() -> void:
 	restart_setup = _ms("match.restart_setup_ms", 1500); restart_timeout = _ms("match.restart_timeout_ms", 5000)
 	goal_pause = _ms("match.goal_pause_ms", 2000)
 	ai_decision = _ms("ai.decision_ms", 150); ai_reaction = _ms("ai.reaction_ms", 200)
+	ai_pass_error = Vector4(float(_v("ai.pass_error_deg", 5.0)), float(_v("ai.pass_error_pressed_deg", 9.0)), float(_v("ai.long_error_deg", 7.0)), float(_v("ai.pass_speed_jitter", 0.15)))
+	ai_mishit_prob = float(_v("ai.mishit_prob", ai_mishit_prob))
 	ai_special_prob = float(_v("ai.special_prob", ai_special_prob)); ai_shoot_range = float(_v("ai.shoot_range", ai_shoot_range))
 	ai_tackle_prob = float(_v("ai.tackle_prob", ai_tackle_prob))
 	gk_reaction = _ms("gk.reaction_ms", 200); gk_catch_speed = float(_v("gk.catch_speed_max", gk_catch_speed))
@@ -201,7 +220,19 @@ func _goal_colliders() -> Array[Dictionary]:
 # ---------------- 좌표 보조 ----------------
 
 func attack_sign(team: int) -> float:
-	return 1.0 if team == 0 else -1.0
+	var s := 1.0 if team == 0 else -1.0
+	return -s if sides_swapped else s
+
+
+## x쪽(±1) 골문을 공격하는 팀
+func team_attacking_end(end_sign: float) -> int:
+	return 0 if attack_sign(0) == signf(end_sign) else 1
+
+
+## 페널티 지점(수비 팀 기준). 11인 11m, 미니 경기는 박스 깊이 비율로.
+func penalty_spot(defending: int) -> Vector2:
+	var g := own_goal(defending)
+	return Vector2(g.x + attack_sign(defending) * (11.0 if full else box_depth * 0.67), 0.0)
 
 
 func goal_center(team_attacking: int) -> Vector2:
@@ -434,6 +465,16 @@ func _set_controlled(id: int) -> void:
 # ---------------- 킥 ----------------
 
 func _kick(p: SimPlayer, kind: String, hold_ms: float, dv: Vector2, from_user: bool, onetwo: bool) -> void:
+	if p.action == "restart_hold" and restart.get("kind", "") == "throw_in":
+		var want := dv if dv != Vector2.ZERO else p.facing
+		var mate := pass_target(p, want)
+		_throw(p, mate.pos if mate != null else p.pos + want.normalized() * lerpf(8.0, 18.0, clampf((hold_ms - 80.0) / 520.0, 0.0, 1.0)))
+		return
+	# 오프사이드는 프리킥·인플레이 킥에만(스로인·코너·골킥 제외)
+	var set_piece: String = str(restart.get("kind", "")) if p.action == "restart_hold" or (p.is_gk and ball.state == Ball.State.HELD and restart.get("kind", "") == "goal_kick") else ""
+	_watch_offside(p, set_piece in ["corner", "goal_kick"])
+	if set_piece != "":
+		restart = {}   # 재개 끝(인플레이)
 	var u: float = clampf((hold_ms - 80.0) / 520.0, 0.0, 1.0)
 	var target := Vector2.ZERO
 	var speed: float = 14.0
@@ -446,6 +487,8 @@ func _kick(p: SimPlayer, kind: String, hold_ms: float, dv: Vector2, from_user: b
 		"shoot":
 			var gc := goal_center(p.team)
 			var aim_y: float = clampf(dv.y * 2.6 + rng.randf_range(-0.8, 0.8), -goal_hw + 0.4, goal_hw - 0.4)
+			# 슛은 빗나갈 수 있다(±0.3m, 10m 넘으면 1m당 ±0.1m 더) → 골킥
+			aim_y += rng.randf_range(-1.0, 1.0) * (0.3 + maxf(p.pos.distance_to(gc) - 10.0, 0.0) * 0.1)
 			target = Vector2(gc.x, aim_y)
 			dir2 = (target - p.pos).normalized()
 			speed = float(_v("kick.shoot.speed", 24.0))
@@ -476,6 +519,20 @@ func _kick(p: SimPlayer, kind: String, hold_ms: float, dv: Vector2, from_user: b
 			theta = lerpf(float(_v("kick.long.theta_low_deg", 15.0)), float(_v("kick.long.theta_high_deg", 40.0)), u)
 	if dir2 == Vector2.ZERO:
 		dir2 = Vector2(attack_sign(p.team), 0.0)
+	if not from_user and kind in ["pass", "long"]:
+		# AI도 패스를 틀린다(방향·세기). 압박받거나 길게 찰수록 크게 → 아웃·가로채기
+		var nearest := _nearest_opponent(p)
+		var err := ai_pass_error.x
+		if nearest != null and nearest.pos.distance_to(p.pos) < 3.0:
+			err += ai_pass_error.y
+		if kind == "long" or speed > 18.0:
+			err += ai_pass_error.z
+		var jitter := ai_pass_error.w
+		if rng.randf() < ai_mishit_prob:
+			err = 35.0
+			jitter = 0.3
+		dir2 = dir2.rotated(deg_to_rad(rng.randf_range(-err, err)))
+		speed *= 1.0 + rng.randf_range(-jitter * 0.5, jitter)
 	var th := deg_to_rad(theta)
 	var start := p.pos + dir2 * 0.45
 	if p.is_gk and ball.state == Ball.State.HELD:
@@ -492,12 +549,123 @@ func _kick(p: SimPlayer, kind: String, hold_ms: float, dv: Vector2, from_user: b
 	p.action = "kick"
 	p.action_until = tick + 8
 	stats["kicks"] += 1
+	_shot_in_flight = kind == "shoot"
 	pass_info = {}
 	if kind == "pass" and receiver != null:
 		pass_info = {"from": p.id, "to": receiver.id, "team": p.team, "tick": tick, "onetwo": onetwo}
 	if from_user:
 		curve_watch = {"start": tick + 1, "end": tick + curve_window, "dir": dir2, "set": false}
 	_emit("kick", {"id": p.id, "kind": kind, "speed": speed, "theta": theta})
+
+
+## 스로인: 두 손으로 머리 위에서 던진다(발로 차지 않음). 최대 약 20m.
+func _throw(p: SimPlayer, target: Vector2) -> void:
+	var d := target - p.pos
+	var dist := clampf(d.length(), 4.0, 20.0)
+	var dir2 := d.normalized() if d.length() > 0.1 else p.facing
+	# 경기장 안쪽 반원으로만
+	if dir2.dot(p.facing) < 0.1:
+		dir2 = (dir2 + p.facing).normalized()
+	var th := deg_to_rad(28.0)
+	var speed := clampf(sqrt(dist * ball.g / sin(2.0 * th)) * 0.85, 6.0, 15.0)
+	ball.pos = Vector3(p.pos.x + dir2.x * 0.2, p.pos.y + dir2.y * 0.2, 2.1)
+	ball.special_kind = ""
+	ball.launch(Vector3(dir2.x * speed * cos(th), dir2.y * speed * cos(th), speed * sin(th)))
+	ball.last_touch_team = p.team
+	ball.last_touch_id = p.id
+	p.no_touch_until = tick + kick_retouch * 2   # 던진 선수가 바로 다시 못 만짐
+	p.facing = dir2
+	p.action = "throw"
+	p.action_until = tick + 14
+	pass_info = {}
+	offside_watch = {}   # 스로인은 오프사이드 없음
+	restart = {}
+	_emit("kick", {"id": p.id, "kind": "throw_in", "speed": speed, "theta": 28.0})
+
+
+## 띄워 보내기(코너킥 크로스 등): 목표 지점에 떨어지게
+func _loft(p: SimPlayer, target: Vector2, theta_deg: float, kind: String) -> void:
+	var d := target - p.pos
+	var dir2 := d.normalized()
+	var th := deg_to_rad(theta_deg)
+	var speed := clampf(sqrt(d.length() * ball.g / sin(2.0 * th)), 8.0, 26.0)
+	ball.pos = Vector3(p.pos.x + dir2.x * 0.45, p.pos.y + dir2.y * 0.45, ball.r)
+	ball.special_kind = ""
+	ball.launch(Vector3(dir2.x * speed * cos(th), dir2.y * speed * cos(th), speed * sin(th)))
+	ball.last_touch_team = p.team
+	ball.last_touch_id = p.id
+	p.no_touch_until = tick + kick_retouch
+	p.facing = dir2
+	p.action = "kick"
+	p.action_until = tick + 8
+	stats["kicks"] += 1
+	pass_info = {}
+	offside_watch = {}
+	restart = {}
+	_emit("kick", {"id": p.id, "kind": kind, "speed": speed, "theta": theta_deg})
+
+
+## 코너 크로스 목표: 박스 안에서 가장 자유로운 공격수 근처(없으면 페널티 지점)
+func _cross_target(team: int) -> Vector2:
+	var spot := penalty_spot(1 - team)
+	var best := spot
+	var best_s := -INF
+	for q in team_players(team, false):
+		if not in_own_box(1 - team, q.pos) or q.action == "restart_hold":
+			continue
+		var nd := INF
+		for o in team_players(1 - team):
+			nd = minf(nd, o.pos.distance_to(q.pos))
+		var sc := nd - absf(q.pos.y) * 0.1 + rng.randf() * 1.5
+		if sc > best_s:
+			best_s = sc
+			best = q.pos
+	return best
+
+
+## 오프사이드 선: 상대 뒤에서 두 번째 선수·공·하프라인 중 가장 앞(공격 방향 u좌표)
+func offside_line(team: int) -> float:
+	var s := attack_sign(team)
+	var xs: Array[float] = []
+	for o in team_players(1 - team):
+		xs.append(o.pos.x * s)
+	xs.sort()
+	var second: float = xs[xs.size() - 2] if xs.size() >= 2 else 0.0
+	return maxf(maxf(second, ball.pos.x * s), 0.0)
+
+
+func is_offside_position(p: SimPlayer) -> bool:
+	return p.pos.x * attack_sign(p.team) > offside_line(p.team) + 0.3
+
+
+## 킥 순간 오프사이드 위치의 동료를 기억(11인 모드만)
+func _watch_offside(kicker: SimPlayer, exempt: bool) -> void:
+	offside_watch = {}
+	if not full or exempt:
+		return
+	var ids: Array[int] = []
+	for q in team_players(kicker.team, false):
+		if q != kicker and is_offside_position(q):
+			ids.append(q.id)
+	if not ids.is_empty():
+		offside_watch = {"team": kicker.team, "ids": ids}
+
+
+func _offside(p: SimPlayer) -> void:
+	offside_watch = {}
+	_emit("offside", {"id": p.id, "team": p.team})
+	var spot := Vector2(clampf(p.pos.x, -L * 0.5 + 1.0, L * 0.5 - 1.0), clampf(p.pos.y, -W * 0.5 + 1.0, W * 0.5 - 1.0))
+	_setup_restart("free_kick", 1 - p.team, spot)
+
+
+## 하프타임: 진영 교대, 후반은 전반에 킥오프 안 한 팀이 시작
+func _half_time() -> void:
+	half = 2
+	sides_swapped = not sides_swapped
+	_emit("half_time")
+	kickoff_team = 1 - _first_kickoff
+	_setup_kickoff(kickoff_team)
+	phase_until = tick + restart_setup + half_pause
 
 
 ## §2.5 패스 타깃: 방향 ±45°, 35m 이내, 최단 거리 → 0.5m 이내면 각도 차 → 번호.
@@ -572,6 +740,10 @@ func _start_shoulder(p: SimPlayer) -> void:
 
 
 func _special(p: SimPlayer, mask: int, dv: Vector2, from_user: bool) -> void:
+	if not allowed_specials[p.team].has(str(SLOT_NAMES.get(mask, ""))):
+		if from_user:
+			_emit("special_blocked", {"id": p.id, "mask": mask})
+		return
 	if not from_user:
 		if tick < _ai_special_next[p.team]:
 			return
@@ -605,7 +777,7 @@ func _special(p: SimPlayer, mask: int, dv: Vector2, from_user: bool) -> void:
 				ok = true
 	if ok:
 		stats["specials"][p.team] += 1
-		var sname: String = {SLOT_COMET: "comet", SLOT_GHOST: "ghost", SLOT_SWEEP: "sweep", SLOT_WALL: "wall"}[mask]
+		var sname: String = SLOT_NAMES[mask]
 		_emit("special", {"id": p.id, "team": p.team, "name": sname})
 		if from_user:
 			recognizer.set_busy(p.action_until if p.action != "" else tick + 30)
@@ -648,6 +820,7 @@ func _comet_shot(p: SimPlayer) -> void:
 	ball.pos = Vector3(p.pos.x + d.x * 0.45, p.pos.y + d.y * 0.45, ball.r)
 	ball.launch(Vector3(d.x * 33.0 * cos(th), d.y * 33.0 * cos(th), 33.0 * sin(th)))
 	ball.special_kind = "comet"
+	_shot_in_flight = true
 	ball.curve_accel = Vector2(-d.y, d.x) * 9.0 * (1.0 if rng.randf() < 0.5 else -1.0)
 	ball.curve_ticks = 20
 	ball.last_touch_team = p.team
@@ -739,8 +912,9 @@ func _foul(by: SimPlayer, victim: SimPlayer, d: Vector2) -> void:
 			return
 	var spot := victim.pos
 	if in_own_box(by.team, spot):
-		var g := own_goal(by.team)
-		spot.x = g.x + attack_sign(by.team) * (box_depth + 1.0)
+		_emit("penalty", {"team": victim.team})
+		_setup_restart("penalty", victim.team, penalty_spot(by.team))
+		return
 	_setup_restart("free_kick", victim.team, spot)
 
 
@@ -761,10 +935,35 @@ func _contacts() -> void:
 			bd = d
 			best = p
 	if best != null:
-		_attach(best)
+		var hv := Vector2(ball.vel.x, ball.vel.y)
+		if _shot_in_flight and hv.length() > BLOCK_SPEED and best.team != ball.last_touch_team:
+			_block(best, hv)
+		else:
+			_attach(best)
+
+
+## 빠른 공(슛·강한 패스)에 상대 수비가 닿으면 잡지 못하고 몸에 맞아 튄다 → 코너킥·스로인이 생긴다
+func _block(p: SimPlayer, hv: Vector2) -> void:
+	var ang := deg_to_rad(rng.randf_range(35.0, 120.0)) * (1.0 if rng.randf() < 0.5 else -1.0)
+	var out := hv.rotated(ang) * rng.randf_range(0.3, 0.55)
+	ball.launch(Vector3(out.x, out.y, rng.randf_range(1.5, 5.0)))
+	ball.special_kind = ""
+	ball.last_touch_team = p.team
+	ball.last_touch_id = p.id
+	p.no_touch_until = tick + 12
+	_shot_in_flight = false
+	pass_info = {}
+	offside_watch = {}
+	_emit("block", {"id": p.id, "team": p.team})
 
 
 func _attach(p: SimPlayer) -> void:
+	if not offside_watch.is_empty():
+		if int(offside_watch["team"]) == p.team and (offside_watch["ids"] as Array).has(p.id):
+			_offside(p)
+			return
+		offside_watch = {}
+	_shot_in_flight = false
 	var prev_team := ball.last_touch_team
 	ball.state = Ball.State.ATTACHED
 	ball.owner_id = p.id
@@ -809,6 +1008,8 @@ func _sync_ball_to_holder() -> void:
 		return
 	if ball.state == Ball.State.HELD:
 		ball.pos = Vector3(h.pos.x + h.facing.x * 0.3, h.pos.y + h.facing.y * 0.3, 1.0)
+	elif h.action == "restart_hold" and restart.get("kind", "") == "throw_in":
+		ball.pos = Vector3(h.pos.x, h.pos.y, 2.1)
 	else:
 		var off := h.facing * dribble_offset
 		ball.pos = Vector3(h.pos.x + off.x, h.pos.y + off.y, ball.r)
@@ -984,6 +1185,14 @@ func _ai_field(p: SimPlayer) -> void:
 
 
 func _ai_go(p: SimPlayer, tgt: Vector2, slack: float) -> void:
+	if phase == Phase.PLAY and not p.is_gk:
+		if not restart.is_empty() and _restart_pending():
+			tgt = _restart_legal(p, tgt)
+		elif full and p.id != controlled_id and holder() != p and team_has_ball(p.team):
+			var line := offside_line(p.team) - 0.5
+			var s := attack_sign(p.team)
+			if tgt.x * s > line:
+				tgt.x = line * s
 	var d := tgt - p.pos
 	if d.length() <= slack:
 		p.ai_move = Vector2.ZERO
@@ -1007,6 +1216,13 @@ func _ai_carrier(p: SimPlayer) -> void:
 		return
 	if nd < 3.0 and rng.randf() < ai_special_prob:
 		_special(p, SLOT_GHOST, Vector2.ZERO, false)
+		return
+	# 자기 진영 깊은 곳에서 압박받으면 멀리 걷어낸다(대개 측면 → 스로인·코너가 생김)
+	if full and nd < 4.0 and p.pos.x * attack_sign(p.team) < -L * 0.25 and rng.randf() < 0.2:
+		var side := signf(p.pos.y) if absf(p.pos.y) > 1.0 else (1.0 if rng.randf() < 0.5 else -1.0)
+		var dir := Vector2(attack_sign(p.team), 0.0).rotated(deg_to_rad(rng.randf_range(10.0, 40.0)) * side * attack_sign(p.team))
+		_kick(p, "long", rng.randf_range(250.0, 600.0), dir, false, false)
+		_emit("clearance", {"id": p.id})
 		return
 	if full and _ai_full_pass(p, nd):
 		return
@@ -1083,10 +1299,44 @@ func _ai_positioning(setup: bool) -> void:
 		var tgt: Vector2 = p.gk_target if p.is_gk else p.ai_move
 		if p.is_gk:
 			var g := own_goal(p.team)
-			tgt = Vector2(g.x + attack_sign(p.team) * 1.5, 0.0)
+			var on_line: bool = phase == Phase.RESTART and restart.get("kind", "") == "penalty" and p.team != int(restart.get("team", -1))
+			tgt = Vector2(g.x + attack_sign(p.team) * (0.3 if on_line else 1.5), 0.0)
 		else:
-			tgt = _formation_spot(p)
+			tgt = _set_piece_spot(p, _formation_spot(p))
 		_ai_go(p, tgt, 0.3)
+
+
+## 코너킥: 공격 4명이 박스 안(가까운 포스트·먼 포스트·페널티 지점·박스 끝), 수비는 골문 쪽에서 붙는다.
+## 그 밖 재개는 규정 거리만 지킨다.
+func _set_piece_spot(p: SimPlayer, tgt: Vector2) -> Vector2:
+	if phase != Phase.RESTART or restart.is_empty():
+		return tgt
+	if restart["kind"] == "corner":
+		var att := int(restart["team"])
+		var defending := 1 - att
+		var g := own_goal(defending)
+		var inward := attack_sign(defending)
+		var cy := signf((restart["pos"] as Vector2).y)
+		var slots: Array[Vector2] = [Vector2(g.x + inward * 4.0, cy * 2.5), Vector2(g.x + inward * 6.0, -cy * 3.0),
+			Vector2(g.x + inward * (11.0 if full else 6.0), 0.0), Vector2(g.x + inward * (box_depth - 1.0), cy * 4.0)]
+		var ranked := _closest_to(team_players(p.team, false), g, int(restart["taker"]))
+		var i := ranked.find(p)
+		if i >= 0 and i < slots.size():
+			# 수비는 같은 자리에서 골문 쪽으로 1m
+			return slots[i] + (Vector2(-inward * 1.0, 0.0) if p.team == defending else Vector2.ZERO)
+	return _restart_legal(p, tgt)
+
+
+func _closest_to(ps: Array[SimPlayer], at: Vector2, skip_id: int) -> Array[SimPlayer]:
+	var out: Array[SimPlayer] = []
+	for q in ps:
+		if q.id != skip_id and not q.sent_off:
+			out.append(q)
+	out.sort_custom(func(a: SimPlayer, b: SimPlayer) -> bool:
+		var da := a.pos.distance_to(at)
+		var db := b.pos.distance_to(at)
+		return da < db if da != db else a.id < b.id)
+	return out
 
 
 func _formation_spot(p: SimPlayer) -> Vector2:
@@ -1283,7 +1533,7 @@ func _check_goal(prev: Vector3) -> bool:
 			var y: float = lerpf(prev.y, ball.pos.y, a)
 			var z: float = lerpf(prev.z, ball.pos.z, a)
 			if absf(y) < goal_hw - ball.r and z < goal_h - ball.r:
-				var scorer: int = 0 if sx > 0 else 1
+				var scorer: int = team_attacking_end(sx)
 				_goal(scorer, Vector3(lx, y, z))
 				return true
 	return false
@@ -1311,8 +1561,12 @@ func _check_end_after_goal() -> bool:
 
 
 func _check_out() -> bool:
-	if not ball.is_loose():
-		return false
+	if ball.state == Ball.State.HELD:
+		return false   # GK가 잡은 공
+	if ball.state == Ball.State.ATTACHED:
+		var h := holder()
+		if h == null or h.action == "restart_hold":
+			return false   # 스로인·코너 준비 중엔 선 위에 있음
 	var p := ball.pos
 	var line := L * 0.5 + ball.r
 	var side := W * 0.5 + ball.r
@@ -1323,8 +1577,8 @@ func _check_out() -> bool:
 		return true
 	if absf(p.x) >= line:
 		var end_sign := signf(p.x)
-		var defending := 0 if end_sign < 0 else 1
-		var attacking := 1 - defending
+		var attacking := team_attacking_end(end_sign)
+		var defending := 1 - attacking
 		if ball.last_touch_team == attacking or ball.last_touch_team < 0:
 			_emit("out", {"kind": "goal_kick"})
 			_setup_restart("goal_kick", defending, Vector2(end_sign * (L * 0.5 - 5.0), 0.0))
@@ -1333,6 +1587,11 @@ func _check_out() -> bool:
 			_setup_restart("corner", attacking, Vector2(end_sign * L * 0.5, signf(p.y if p.y != 0 else 1.0) * W * 0.5))
 		return true
 	return false
+
+
+func _restart_pending() -> bool:
+	var t := get_player(int(restart.get("taker", -1)))
+	return t != null and (t.action == "restart_hold" or (t.is_gk and t.gk_state == "HOLD" and restart.get("kind", "") == "goal_kick" and holder() == t))
 
 
 func _clear_actions() -> void:
@@ -1344,6 +1603,7 @@ func _clear_actions() -> void:
 			p.gk_state = "IDLE"
 	pass_info = {}
 	curve_watch = {}
+	offside_watch = {}
 	recognizer.cancel_all(0)
 
 
@@ -1371,9 +1631,28 @@ func _setup_restart(kind: String, team: int, pos: Vector2) -> void:
 	restart = {"kind": kind, "team": team, "pos": pos, "taker": taker.id, "start": tick + restart_setup}
 	phase = Phase.RESTART
 	phase_until = tick + restart_setup
-	taker.pos = pos - Vector2(attack_sign(team) * 0.6, 0.0) if kind != "goal_kick" else pos
+	var face := Vector2(attack_sign(team), 0.0)
+	match kind:
+		"throw_in":   # 선 밖에서 경기장 안쪽을 보고 선다
+			face = Vector2(0.0, -signf(pos.y))
+			taker.pos = pos - face * 0.3
+		"corner":     # 골문 쪽으로
+			face = (Vector2(pos.x * 0.88, 0.0) - pos).normalized()
+			taker.pos = pos - face * 0.6
+		"penalty":
+			face = (goal_center(team) - pos).normalized()
+			taker.pos = pos - face * 0.6
+		"goal_kick":
+			taker.pos = pos
+		_:
+			taker.pos = pos - face * 0.6
 	taker.vel = Vector2.ZERO
-	taker.facing = Vector2(attack_sign(team), 0.0)
+	taker.facing = face
+	# 상대 선수는 규정 거리 밖으로(페널티킥은 박스 밖)
+	for q in players:
+		if not q.sent_off:
+			# 코너킥은 박스 안 자리로 바로(아케이드식 세트피스 배치), 그 밖은 규정 거리만
+			q.pos = _set_piece_spot(q, q.pos) if kind == "corner" and not q.is_gk else _restart_legal(q, q.pos)
 	if kind == "goal_kick":
 		ball.state = Ball.State.HELD
 		taker.gk_state = "HOLD"
@@ -1388,7 +1667,47 @@ func _setup_restart(kind: String, team: int, pos: Vector2) -> void:
 	_sync_ball_to_holder()
 	if team == user_team and not taker.is_gk:
 		_set_controlled(taker.id)
+	if kind == "penalty":
+		var gk := gk_of(1 - team)
+		if gk != null:
+			gk.pos = own_goal(1 - team) + Vector2(attack_sign(1 - team) * 0.3, 0.0)
+			gk.vel = Vector2.ZERO
+	offside_watch = {}
 	_emit("restart", {"kind": kind, "team": team})
+
+
+## 재개 시 규정 거리: 스로인 2m, 그 밖 9.15m(미니 5m). 페널티킥은 키커·양 GK 말고 모두 박스와 원 밖.
+func restart_distance(kind: String) -> float:
+	if kind == "throw_in":
+		return 2.0
+	return 9.15 if full else 5.0
+
+
+func _restart_legal(p: SimPlayer, tgt: Vector2) -> Vector2:
+	if restart.is_empty() or p.is_gk:
+		return tgt
+	var kind: String = restart["kind"]
+	var rp: Vector2 = restart["pos"]
+	var taker := int(restart["taker"])
+	if p.id == taker:
+		return tgt
+	if kind == "penalty":
+		var defending := 1 - int(restart["team"])
+		if in_own_box(defending, tgt):
+			var g := own_goal(defending)
+			tgt.x = g.x + attack_sign(defending) * (box_depth + 1.0)
+		if tgt.distance_to(rp) < 9.15:
+			tgt = rp + (tgt - rp).normalized() * 9.15
+		return tgt
+	if p.team == int(restart["team"]):
+		return tgt
+	var r := restart_distance(kind)
+	if tgt.distance_to(rp) < r:
+		var away := (tgt - rp).normalized() if tgt != rp else -Vector2(attack_sign(int(restart["team"])), 0.0)
+		tgt = rp + away * (r + 0.3)
+	tgt.x = clampf(tgt.x, -L * 0.5 + 0.5, L * 0.5 - 0.5)
+	tgt.y = clampf(tgt.y, -W * 0.5 + 0.5, W * 0.5 - 0.5)
+	return tgt
 
 
 ## 재개 키커: 사용자 팀은 입력(킥)으로, 시간 초과 시 자동. AI 팀은 반응 지연 뒤.
@@ -1402,8 +1721,20 @@ func _restart_hold_tick() -> void:
 		var waited := tick - int(restart.get("start", tick))
 		var is_user := p.team == user_team and p.id == controlled_id
 		if (not is_user and waited >= ai_reaction) or waited >= restart_timeout:
-			p.action = ""
+			var kind: String = restart.get("kind", "")
+			if kind == "penalty":
+				_kick(p, "shoot", rng.randf_range(80.0, 260.0), Vector2(0, rng.randf_range(-1.0, 1.0)), false, false)
+				continue
+			if kind == "corner":
+				var tgt := _cross_target(p.team)
+				_loft(p, tgt, 28.0, "corner")
+				p.action = ""
+				continue
 			var mate := _open_mate(p)
+			if kind == "throw_in":
+				_throw(p, mate.pos if mate != null else p.pos + p.facing * 10.0)
+				continue
+			p.action = ""
 			if mate != null:
 				_kick_ai_pass(p, mate)
 			else:
@@ -1452,6 +1783,9 @@ func _clock_tick() -> void:
 			_regulation_over()
 		return
 	clock_ticks -= 1
+	if half == 1 and not in_extra and clock_ticks <= _half_ticks:
+		_half_time()
+		return
 	if clock_ticks <= 0:
 		clock_ticks = 0
 		if in_extra:
@@ -1467,7 +1801,7 @@ func _regulation_over() -> void:
 	if in_extra:
 		_end("EXTRA_DRAW_POC")
 		return
-	if score[0] != score[1]:
+	if score[0] != score[1] or not extra_time_enabled:
 		_end("REGULATION")
 		return
 	in_extra = true

@@ -1,5 +1,5 @@
 ## 경기장 구조물(View 전용): 잔디·선, 광고판, 계단식 2층 관중석, 골대·골망, 조명탑, 하늘·안개.
-## 모든 형상·질감을 코드로 만든다(외부 에셋 없음). 크기는 sim의 L·W에 맞춰 늘어난다.
+## 형상은 코드로, 잔디결·관중·광고판·골망·내벽 질감은 assets/stadium 텍스처로. 크기는 sim의 L·W에 맞춰 늘어난다.
 ## 그리기 호출을 줄이려고 콘크리트·관중·광고·조명은 각각 하나의 메시로 합친다(그림자 없음).
 class_name Stadium
 extends Node3D
@@ -7,25 +7,19 @@ extends Node3D
 const PITCH_SHADER := preload("res://assets/shaders/pitch.gdshader")
 const CROWD_SHADER := preload("res://assets/shaders/crowd.gdshader")
 const NET_SHADER := preload("res://assets/shaders/net.gdshader")
-const BRANDS: Array[String] = ["PIXEL COLA", "TURBO BOOTS", "RETRO KICK", "GOAL TV", "MEGA DRINK", "ARCADE FC", "STAR CHIPS", "HYPER JET"]
-# 광고판 디자인: 남색 바탕 + 흰/금 글자, 가끔 금 바탕(HUD 색과 맞춤)
-const NAVY := Color(0.04, 0.06, 0.16)
-const NAVY2 := Color(0.09, 0.13, 0.29)
-const GOLD := Color(0.95, 0.78, 0.2)
-const OFFWHITE := Color(0.94, 0.93, 0.88)
+const GRASS_TILE := preload("res://assets/stadium/grass/grass_tile_1024.png")
+const GOAL_WEAR := preload("res://assets/stadium/grass/goalmouth_wear.png")
+const CENTER_WEAR := preload("res://assets/stadium/grass/center_circle_wear.png")
+const CROWD_ATLAS := preload("res://assets/stadium/crowd/crowd_atlas_8x4.png")
+const ADBOARDS := preload("res://assets/stadium/adboards/adboards_strip.png")   # 광고판 8종을 512×128로 줄여 가로로 이은 것
+const NET_TILE := preload("res://assets/stadium/net/goal_net_tile_512.png")
+const WALL_TILE := preload("res://assets/stadium/wall/concrete_wall_tile_512.png")
 const HAZE := Color(0.74, 0.78, 0.84)   # 먼 곳 대기색(안개·하늘 지평선과 맞춤)
 const SEAT_W := 0.55   # 좌석 폭(m)
 const ROW_D := 0.8     # 한 줄 깊이(m)
 const STRIP_H := 0.9   # 앉은 사람 띠 높이(m)
-# 관중 아틀라스: 칸 16×32px(좌석 0.55×0.9m), 64칸 × 4프레임 = 1024×128
-const CELL_W := 16
-const CELL_H := 32
-const CROWD_COLS := 64
-const CROWD_FRAMES := 4
-const SEAT_COL := Color(0.12, 0.17, 0.34)
-const SKINS: Array[Color] = [Color(0.96, 0.80, 0.66), Color(0.91, 0.71, 0.56), Color(0.80, 0.58, 0.42), Color(0.58, 0.40, 0.27), Color(0.38, 0.25, 0.17)]
-const HAIRS: Array[Color] = [Color(0.07, 0.05, 0.04), Color(0.18, 0.11, 0.07), Color(0.40, 0.26, 0.14), Color(0.80, 0.64, 0.36), Color(0.62, 0.60, 0.58), Color(0.50, 0.22, 0.09)]
-const NEUTRAL: Array[Color] = [Color(0.93, 0.93, 0.92), Color(0.62, 0.63, 0.65), Color(0.10, 0.10, 0.12), Color(0.14, 0.20, 0.42), Color(0.30, 0.45, 0.68), Color(0.16, 0.36, 0.22), Color(0.50, 0.14, 0.17), Color(0.90, 0.50, 0.16), Color(0.55, 0.75, 0.90), Color(0.78, 0.70, 0.55), Color(0.40, 0.25, 0.50), Color(0.22, 0.22, 0.24), Color(0.12, 0.14, 0.22), Color(0.36, 0.28, 0.20)]
+# 관중 아틀라스 열(외형)별 셔츠 색: 팀 팬은 팀 색에 가까운 두 열에서 뽑는다
+const CROWD_SHIRTS: Array[Color] = [Color(0.16, 0.16, 0.27), Color(0.89, 0.81, 0.65), Color(0.75, 0.56, 0.18), Color(0.66, 0.06, 0.08), Color(0.11, 0.38, 0.38), Color(0.15, 0.25, 0.58), Color(0.15, 0.15, 0.26), Color(0.98, 0.91, 0.75)]
 
 var L: float = 64.0
 var W: float = 40.0
@@ -49,6 +43,7 @@ var _solid := SurfaceTool.new()
 var _crowd := SurfaceTool.new()
 var _ads := SurfaceTool.new()
 var _lamp := SurfaceTool.new()
+var _wall := SurfaceTool.new()
 # 배치 치수
 var _board_side: float = 2.6
 var _board_end: float = 3.4
@@ -76,7 +71,7 @@ func build(sim: MatchSim, team_colors: Array) -> void:
 	_board_end = _s(3.4, 5.0)
 	_stand_side = _board_side + _s(2.4, 3.5)
 	_stand_end = _board_end + _s(2.2, 3.0)
-	for st: SurfaceTool in [_solid, _crowd, _ads, _lamp]:
+	for st: SurfaceTool in [_solid, _crowd, _ads, _lamp, _wall]:
 		st.clear()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_env()
@@ -186,6 +181,9 @@ func _pitch() -> void:
 	m.set_shader_parameter("spot", 11.0 if regulation else 8.5)
 	m.set_shader_parameter("arc_r", 9.15 if regulation else 5.0)
 	m.set_shader_parameter("stripes", 18.0 if regulation else 12.0)
+	m.set_shader_parameter("grass_tile", GRASS_TILE)
+	m.set_shader_parameter("goal_wear", GOAL_WEAR)
+	m.set_shader_parameter("center_wear", CENTER_WEAR)
 	m.set_shader_parameter("grass_half", Vector2(L * 0.5 + _board_end + 0.8, W * 0.5 + _board_side + 0.8))
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -239,16 +237,13 @@ func _commit_meshes(team_colors: Array) -> void:
 	_add_mesh(_solid, sm)
 	var cm := ShaderMaterial.new()
 	cm.shader = CROWD_SHADER
-	cm.set_shader_parameter("team_a", team_colors[0])
-	cm.set_shader_parameter("team_b", team_colors[1])
+	cm.set_shader_parameter("team_a_cols", _near_cols(team_colors[0]))
+	cm.set_shader_parameter("team_b_cols", _near_cols(team_colors[1]))
 	cm.set_shader_parameter("haze_col", HAZE)
-	cm.set_shader_parameter("atlas", _crowd_atlas(team_colors[0], team_colors[1]))
-	cm.set_shader_parameter("cols", float(CROWD_COLS))
-	cm.set_shader_parameter("frames", float(CROWD_FRAMES))
-	cm.set_shader_parameter("cell_px", Vector2(CELL_W, CELL_H))
+	cm.set_shader_parameter("atlas", CROWD_ATLAS)
 	crowd_mats.append(cm)
 	_add_mesh(_crowd, cm)
-	var tex := _board_texture()
+	var tex := ADBOARDS
 	var am := StandardMaterial3D.new()
 	am.albedo_texture = tex
 	am.emission_enabled = true
@@ -257,6 +252,13 @@ func _commit_meshes(team_colors: Array) -> void:
 	am.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	am.roughness = 0.6
 	_add_mesh(_ads, am)
+	var wm := StandardMaterial3D.new()
+	wm.albedo_texture = WALL_TILE
+	wm.vertex_color_use_as_albedo = true
+	wm.vertex_color_is_srgb = true
+	wm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	wm.roughness = 0.95
+	_add_mesh(_wall, wm)
 	var lm := StandardMaterial3D.new()
 	lm.albedo_color = Color(1, 0.98, 0.9)
 	lm.emission_enabled = true
@@ -277,215 +279,23 @@ func _add_mesh(st: SurfaceTool, m: Material) -> void:
 
 # ---------------------------------------------------------------- 관중 아틀라스
 
-static var _crowd_cache: Dictionary = {}
+## 팀 색에 가장 가까운 아틀라스 외형 열 두 개
+func _near_cols(tc: Color) -> Vector2:
+	var idx: Array[int] = [0, 1, 2, 3, 4, 5, 6, 7]
+	idx.sort_custom(func(a: int, b: int) -> bool: return _cdist(CROWD_SHIRTS[a], tc) < _cdist(CROWD_SHIRTS[b], tc))
+	return Vector2(idx[0], idx[1])
 
 
-## 픽셀 관중 아틀라스: 칸마다 다른 팬(피부·머리·옷·머플러·깃발), 프레임 4개.
-## 팀 색을 구워 넣으므로 색 조합마다 한 번만 만든다(Image.fill_rect만 써서 빠름).
-func _crowd_atlas(ta: Color, tb: Color) -> ImageTexture:
-	var key := ta.to_html() + tb.to_html()
-	if _crowd_cache.has(key):
-		return _crowd_cache[key]
-	if _crowd_cache.size() >= 6:
-		_crowd_cache.clear()
-	var img := Image.create(CROWD_COLS * CELL_W, CROWD_FRAMES * CELL_H, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.05, 0.05, 0.07, 0.0))   # 빈 곳: 어두운 색이라 밉맵 가장자리가 그늘처럼 보인다
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1998
-	for c in CROWD_COLS:
-		var fan := _fan_look(rng, c, ta, tb)
-		for fr in CROWD_FRAMES:
-			_draw_fan(img, c * CELL_W, fr * CELL_H, fan, fr)
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_crowd_cache[key] = tex
-	return tex
-
-
-func _fan_look(rng: RandomNumberGenerator, c: int, ta: Color, tb: Color) -> Dictionary:
-	var team := 0 if c < 24 else (1 if c < 48 else -1)
-	var tc: Color = ta if team == 0 else tb
-	var fan := {"empty": c >= CROWD_COLS - 2}
-	fan["skin"] = SKINS[rng.randi() % SKINS.size()]
-	fan["hair"] = HAIRS[rng.randi() % HAIRS.size()]
-	fan["style"] = ["short", "short", "short", "long", "bald", "cap", "beanie"][rng.randi() % 7]
-	if team >= 0:
-		# 팀 색과 대비되는 보조색: 밝은 팀색이면 남색, 어두우면 흰색
-		var trim := Color(0.08, 0.12, 0.3) if tc.get_luminance() > 0.55 else Color(0.95, 0.95, 0.93)
-		var roll := rng.randf()
-		fan["shirt"] = tc if roll < 0.7 else (Color(0.94, 0.94, 0.92) if roll < 0.85 else Color(0.1, 0.1, 0.12))
-		fan["trim"] = trim
-		fan["team"] = tc
-		fan["stripes"] = roll < 0.7 and rng.randf() < 0.15
-		fan["scarf"] = roll >= 0.7 or rng.randf() < 0.3
-		fan["flag"] = rng.randf() < 0.14
-		fan["cap"] = tc if rng.randf() < 0.6 else trim
-	else:
-		fan["shirt"] = NEUTRAL[rng.randi() % NEUTRAL.size()]
-		fan["trim"] = Color(0.9, 0.9, 0.88)
-		fan["team"] = fan["shirt"]
-		fan["stripes"] = false
-		fan["scarf"] = false
-		fan["flag"] = false
-		fan["cap"] = NEUTRAL[rng.randi() % NEUTRAL.size()]
-	return fan
-
-
-## 칸 안 사각형 칠하기(x0..x1, y0..y1 포함, 칸 밖은 잘라냄)
-func _px(img: Image, ox: int, oy: int, x0: int, y0: int, x1: int, y1: int, c: Color) -> void:
-	if x1 < 0 or y1 < 0 or x0 >= CELL_W or y0 >= CELL_H:
-		return
-	var ax := clampi(x0, 0, CELL_W - 1)
-	var ay := clampi(y0, 0, CELL_H - 1)
-	var bx := clampi(x1, 0, CELL_W - 1)
-	var by := clampi(y1, 0, CELL_H - 1)
-	img.fill_rect(Rect2i(ox + ax, oy + ay, bx - ax + 1, by - ay + 1), c)
-
-
-## 한 팬 한 프레임. 0 앉음, 1 박수, 2 일어나 팔 듦, 3 머플러 펼침·깃발·손 흔들기.
-func _draw_fan(img: Image, ox: int, oy: int, fan: Dictionary, fr: int) -> void:
-	# 의자 등받이(사람 양 옆으로 보임)
-	_px(img, ox, oy, 0, 24, 15, 31, SEAT_COL)
-	_px(img, ox, oy, 0, 24, 15, 24, SEAT_COL.lightened(0.3))
-	if fan["empty"]:
-		_px(img, ox, oy, 1, 17, 14, 31, SEAT_COL)
-		_px(img, ox, oy, 1, 17, 14, 17, SEAT_COL.lightened(0.3))
-		_px(img, ox, oy, 1, 18, 1, 31, SEAT_COL.lightened(0.12))
-		return
-	var skin: Color = fan["skin"]
-	var hair: Color = fan["hair"]
-	var shirt: Color = fan["shirt"]
-	var trim: Color = fan["trim"]
-	var tc: Color = fan["team"]
-	var flag: bool = fan["flag"]
-	var scarf: bool = fan["scarf"]
-	var d := -4 if fr >= 2 else 0
-	var lit := shirt.lightened(0.14)
-	var dk := shirt.darkened(0.25)
-	var pole := Color(0.25, 0.24, 0.22)
-	# 팔(몸통 뒤)
-	if fr == 0:
-		for x: int in [1, 13]:
-			_px(img, ox, oy, x, 15, x + 1, 20, dk if x > 8 else lit)
-			_px(img, ox, oy, x, 21, x + 1, 25, skin)
-	elif fr == 1:
-		for x: int in [1, 13]:
-			_px(img, ox, oy, x, 15, x + 1, 19, dk if x > 8 else lit)
-	elif fr == 2 or (fr == 3 and not scarf and not flag):
-		var wide := 1 if fr == 3 else 0
-		for x: int in [1, 13]:
-			var o := -wide if x < 8 else wide
-			_px(img, ox, oy, x + o, 0, x + 1 + o, 5, skin)
-			_px(img, ox, oy, x, 6, x + 1, 11, dk if x > 8 else lit)
-	else:
-		for x: int in [1, 13]:
-			_px(img, ox, oy, x, 3, x + 1, 6, skin)
-			_px(img, ox, oy, x, 7, x + 1, 11, dk if x > 8 else lit)
-	# 몸통: 어깨 + 몸(왼쪽 밝게, 오른쪽 어둡게)
-	_px(img, ox, oy, 2, 14 + d, 13, 15 + d, shirt)
-	_px(img, ox, oy, 3, 16 + d, 12, 31, shirt)
-	_px(img, ox, oy, 2, 14 + d, 4, 31, lit)
-	_px(img, ox, oy, 11, 14 + d, 13, 31, dk)
-	if fan["stripes"]:
-		_px(img, ox, oy, 5, 14 + d, 6, 31, trim)
-		_px(img, ox, oy, 9, 14 + d, 10, 31, trim.darkened(0.15))
-	# 목·얼굴
-	_px(img, ox, oy, 7, 13 + d, 8, 14 + d, skin.darkened(0.15))
-	_px(img, ox, oy, 5, 6 + d, 10, 12 + d, skin)
-	_px(img, ox, oy, 10, 6 + d, 10, 12 + d, skin.darkened(0.15))
-	_px(img, ox, oy, 6, 9 + d, 6, 9 + d, skin.darkened(0.45))
-	_px(img, ox, oy, 9, 9 + d, 9, 9 + d, skin.darkened(0.45))
-	# 머리 모양
-	var capc: Color = fan["cap"]
-	match fan["style"]:
-		"short":
-			_px(img, ox, oy, 5, 5 + d, 10, 7 + d, hair)
-			_px(img, ox, oy, 5, 8 + d, 5, 8 + d, hair)
-			_px(img, ox, oy, 10, 8 + d, 10, 8 + d, hair)
-		"long":
-			_px(img, ox, oy, 5, 5 + d, 10, 7 + d, hair)
-			_px(img, ox, oy, 4, 7 + d, 5, 14 + d, hair)
-			_px(img, ox, oy, 10, 7 + d, 11, 14 + d, hair)
-		"bald":
-			_px(img, ox, oy, 6, 6 + d, 9, 6 + d, skin.lightened(0.15))
-		"cap":
-			_px(img, ox, oy, 5, 4 + d, 10, 7 + d, capc)
-			_px(img, ox, oy, 4, 8 + d, 11, 8 + d, capc.darkened(0.3))
-		"beanie":
-			_px(img, ox, oy, 5, 3 + d, 10, 7 + d, capc)
-			_px(img, ox, oy, 5, 7 + d, 10, 7 + d, trim)
-			_px(img, ox, oy, 7, 2 + d, 8, 2 + d, trim)
-	# 목 머플러(앉아 있을 때)
-	if scarf and fr != 3:
-		_px(img, ox, oy, 4, 13 + d, 11, 15 + d, tc)
-		_px(img, ox, oy, 6, 13 + d, 7, 15 + d, trim)
-		_px(img, ox, oy, 9, 16 + d, 10, 21 + d, tc)
-		_px(img, ox, oy, 9, 18 + d, 10, 18 + d, trim)
-	# 박수: 팔뚝·손이 몸 앞
-	if fr == 1:
-		_px(img, ox, oy, 3, 19, 6, 20, skin.darkened(0.08))
-		_px(img, ox, oy, 9, 19, 12, 20, skin.darkened(0.15))
-		_px(img, ox, oy, 7, 17, 8, 20, skin)
-	# 머리 위로 펼친 머플러(이웃 칸과 이어져 띠처럼 보인다)
-	if fr == 3 and scarf and not flag:
-		_px(img, ox, oy, 0, 1, 15, 3, tc)
-		for x in range(0, 16, 4):
-			_px(img, ox, oy, x, 1, x + 1, 3, trim)
-	# 깃발: 2·3 프레임에서 좌우로 흔든다
-	if flag and fr >= 2:
-		var right := fr == 3
-		var px := 2 if right else 13
-		_px(img, ox, oy, px, 0, px, 12, pole)
-		var fx0 := 3 if right else 2
-		var fx1 := 15 if right else 12
-		_px(img, ox, oy, fx0, 0, fx1, 7, tc)
-		_px(img, ox, oy, fx0, 3, fx1, 4, trim)
+func _cdist(a: Color, b: Color) -> float:
+	return Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length_squared()
 
 
 # ---------------------------------------------------------------- 광고판
 
-## 광고판 질감: SubViewport에 브랜드 패널을 한 번 그려 쓴다(가상의 상표만).
-func _board_texture() -> Texture2D:
-	var vp := SubViewport.new()
-	vp.size = Vector2i(2048, 128)
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	vp.transparent_bg = false
-	add_child(vp)
-	var n := BRANDS.size()
-	# 바탕/글자 짝: 남색 위주, 금색은 강조로만
-	var bgs: Array[Color] = [NAVY, NAVY2, GOLD, NAVY, NAVY2, NAVY, GOLD, NAVY2]
-	var fgs: Array[Color] = [OFFWHITE, GOLD, NAVY, GOLD, OFFWHITE, OFFWHITE, NAVY, GOLD]
-	for i in n:
-		var x := i * 256
-		_rect(vp, Vector2(x, 0), Vector2(256, 128), bgs[i])
-		var rule: Color = NAVY if bgs[i] == GOLD else GOLD
-		_rect(vp, Vector2(x, 10), Vector2(256, 5), rule)
-		_rect(vp, Vector2(x, 113), Vector2(256, 5), rule)
-		_rect(vp, Vector2(x + 254, 0), Vector2(2, 128), Color(0, 0, 0, 1))
-		var lb := Label.new()
-		lb.text = BRANDS[i]
-		lb.position = Vector2(x, 0)
-		lb.size = Vector2(256, 128)
-		lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lb.add_theme_font_size_override("font_size", 40 if BRANDS[i].length() < 10 else 34)
-		lb.add_theme_color_override("font_color", fgs[i])
-		vp.add_child(lb)
-	return vp.get_texture()
-
-
-func _rect(vp: SubViewport, pos: Vector2, size: Vector2, c: Color) -> void:
-	var r := ColorRect.new()
-	r.color = c
-	r.position = pos
-	r.size = size
-	vp.add_child(r)
-
-
 ## 광고 띠(관중석 좌표계): 길이 len, 높이 y0..y1, 위치 o
 func _ad_strip(s0: float, s1: float, o: float, y0: float, y1: float) -> void:
 	var h := y1 - y0
-	var rep := 32.0 * h / 0.9   # 텍스처 한 바퀴 길이(m)
+	var rep := 32.0 * h   # 텍스처 한 바퀴 길이(m): 4:1 광고판 8장
 	_quad(_ads, _p(s0, o, y0), _p(s1, o, y0), _p(s1, o, y1), _p(s0, o, y1), Color.WHITE, Rect2(0, 0, (s1 - s0) / rep, 1))
 
 
@@ -562,8 +372,8 @@ func _stand(outward: Vector3, o0: float, hl: float, rows1: int, riser1: float, t
 	var base := 1.2
 	var aisle_sp := 11.0 * _k
 	var ov := 3.0 * ROW_D if two_tier else 0.0
-	# 앞 벽
-	_fq(-hl, hl, 0.0, 0.0, 0.0, base, wall)
+	# 앞 벽(콘크리트 타일, 2.5m마다 반복; 정점색 = 타일 평균 밝기 보정)
+	_quad(_wall, _p(-hl, 0.0, 0.0), _p(hl, 0.0, 0.0), _p(hl, 0.0, base), _p(-hl, 0.0, base), wall * 2.8, Rect2(0, 0, hl * 2.0 / 2.5, base / 2.5))
 	var shade1 := int(roundf(ov / ROW_D)) + 1 if two_tier else int(roundf(rows1 * roof_frac))
 	var e1 := _tier(hl, 0.0, base, rows1, riser1, haze_far * 0.15, haze_far * 0.45, shade1, bias, aisle_sp)
 	var o_back := e1.x
@@ -635,27 +445,6 @@ func _stands() -> void:
 
 # ---------------------------------------------------------------- 골대
 
-static var _net_tex: ImageTexture
-
-
-## 그물 한 칸 질감(밉맵 포함): 멀어지면 평균 반투명 흰색으로 자연스럽게 섞인다.
-func _net_texture() -> Texture2D:
-	if _net_tex != null:
-		return _net_tex
-	var n := 64
-	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
-	for y in n:
-		for x in n:
-			var dx := minf(absf(x + 0.5), absf(n - x - 0.5))
-			var dy := minf(absf(y + 0.5), absf(n - y - 0.5))
-			var d := minf(dx, dy)
-			var a := clampf(4.5 - d, 0.0, 1.0)
-			img.set_pixel(x, y, Color(1, 1, 1, a))
-	img.generate_mipmaps()
-	_net_tex = ImageTexture.create_from_image(img)
-	return _net_tex
-
-
 func _net_plane(size: Vector2, basis: Basis, pos: Vector3, sub: int) -> ShaderMaterial:
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
@@ -666,7 +455,7 @@ func _net_plane(size: Vector2, basis: Basis, pos: Vector3, sub: int) -> ShaderMa
 	var m := ShaderMaterial.new()
 	m.shader = NET_SHADER
 	m.set_shader_parameter("size", size)
-	m.set_shader_parameter("net_tex", _net_texture())
+	m.set_shader_parameter("net_tex", NET_TILE)
 	mi.material_override = m
 	mi.transform = Transform3D(basis, pos)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

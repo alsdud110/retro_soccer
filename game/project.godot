@@ -5,10 +5,13 @@ config_version=5
 
 [application]
 
-config/name="Retro Soccer"
+config/name="Retro Strikers"
 config/version="0.0.1-m0"
 run/main_scene="res://scenes/main.tscn"
-config/icon="res://icon.svg"
+config/icon="res://assets/ui/brand/app_icon.png"
+boot_splash/bg_color=Color(0.02, 0.03, 0.08, 1)
+boot_splash/image="res://assets/ui/brand/splash.png"
+boot_splash/stretch_mode=4
 config/features=PackedStringArray("4.8", "Mobile")
 
 [display]

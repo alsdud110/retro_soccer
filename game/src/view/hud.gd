@@ -3,8 +3,9 @@
 class_name Hud
 extends CanvasLayer
 
-signal again_pressed
 signal start_pressed(team_size: int)
+signal kickoff_pressed      # 타이틀 QUICK MATCH → 국가 선택
+signal tournament_pressed   # 타이틀 TOURNAMENT
 signal settings_changed(key: String, value: Variant)
 
 const PIXEL := preload("res://assets/third_party/fonts/PressStart2P-Regular.ttf")
@@ -20,11 +21,20 @@ const TEX_PAUSE_P := preload(UI + "pause_press.png")
 const ICONS := {"cam": preload(UI + "icon_camera.png"), "ctrl": preload(UI + "icon_control.png"), "btn": preload(UI + "icon_control.png"), "gfx": preload(UI + "icon_graphic.png"), "sound": preload(UI + "icon_sound.png"), "fps": preload(UI + "icon_setting.png")}
 const TEX_CLOSE := preload(UI + "icon_close.png")
 const TEX_SETTING := preload(UI + "icon_setting.png")
+const BRAND := "res://assets/ui/brand/"
+const BRAND_BG := preload(BRAND + "title_background.png")
+const BRAND_LOGO := preload(BRAND + "retro_strikers_logo.png")
+const EV := "res://assets/ui/events/"
+## 배너 문구 → 이벤트 이미지(없는 문구는 글자 배너로 표시)
+const EVENT_TEX := {"GOAL!!": preload(EV + "goal.png"), "SUPER SAVE!": preload(EV + "super_save.png"), "V-GOAL!": preload(EV + "golden_goal.png"), "CORNER": preload(EV + "corner_kick.png"), "FOUL": preload(EV + "free_kick.png"), "PENALTY KICK": preload(EV + "penalty_kick.png"), "KICK OFF": preload(EV + "kick_off.png"), "HALF TIME": preload(EV + "half_time.png"), "FULL TIME": preload(EV + "full_time.png")}
 
 var _score: Array[Label] = []
+var _codes: Array[Label] = []
+var _chips: Array[ColorRect] = []
 var _clock: Label
 var _period: Label
 var _banner: Label
+var _banner_img: TextureRect
 var _banner_t: float = 0.0
 var _banner_dur: float = 1.0
 var _cutin: PanelContainer
@@ -33,9 +43,6 @@ var _cutin_sub: Label
 var _cutin_t: float = 0.0
 var _flash: ColorRect
 var _flash_a: float = 0.0
-var _end_panel: PanelContainer
-var _end_label: Label
-var _end_sub: Label
 var _title: Control
 var _settings: PanelContainer
 var _setting_btns: Dictionary = {}
@@ -100,6 +107,8 @@ func build(teams: Array) -> void:
 	_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_banner.visible = false
 	root.add_child(_banner)
+	_banner_img = _event_rect(Vector2(560, 280))
+	_banner.add_child(_banner_img)
 	_build_cutin()
 	# 설정(톱니) 버튼: 작게 우상단
 	var gear := TextureButton.new()
@@ -119,7 +128,6 @@ func build(teams: Array) -> void:
 	info.position = Vector2(16, 74)
 	root.add_child(info)
 	_build_settings()
-	_build_end()
 	_build_title()
 	# 설정 창은 타이틀 위에 그린다
 	root.move_child(_settings, root.get_child_count() - 1)
@@ -151,6 +159,8 @@ func _build_scoreboard(teams: Array) -> void:
 		chip.color = t["kit"]["shirt"]
 		var code := _label(PIXEL, 17, CREAM, 4)
 		code.text = t["code"]
+		_codes.append(code)
+		_chips.append(chip)
 		var sc := _label(PIXEL, 21, GOLD, 4)
 		sc.text = "0"
 		_score.append(sc)
@@ -234,7 +244,6 @@ func _build_settings() -> void:
 	v.add_child(t)
 	var rows := [
 		["cam", "CAMERA", ["B", "A", "C", "WIDE"]],
-		["ctrl", "CONTROLS", ["A", "B"]],
 		["btn", "BUTTON SIZE", [100, 85, 80]],
 		["gfx", "GRAPHICS", ["LOW", "MID", "HIGH"]],
 		["sound", "SOUND", [true, false]],
@@ -301,56 +310,18 @@ func apply_settings(s: Dictionary) -> void:
 	_refresh_settings()
 
 
-func _build_end() -> void:
-	_end_panel = PanelContainer.new()
-	_end_panel.add_theme_stylebox_override("panel", panel_style(Color(0.03, 0.05, 0.13, 0.95), GOLD, 4, 8))
-	_end_panel.visible = false
-	root.add_child(_end_panel)
-	var ev := VBoxContainer.new()
-	ev.add_theme_constant_override("separation", 18)
-	ev.alignment = BoxContainer.ALIGNMENT_CENTER
-	_end_panel.add_child(ev)
-	_end_label = _label(BOLD, 56, GOLD, 10)
-	_end_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ev.add_child(_end_label)
-	_end_sub = _label(PIXEL, 16, CREAM, 4)
-	_end_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ev.add_child(_end_sub)
-	var again := _button("PLAY AGAIN", 16)
-	again.custom_minimum_size = Vector2(320, 70)
-	again.pressed.connect(func() -> void: again_pressed.emit())
-	ev.add_child(again)
-
-
 func _build_title() -> void:
+	# PART1 브랜드 타이틀: 배경은 화면 전체를 덮고, 로고·버튼은 ui_layout.json의 1920x1080 좌표
 	_title = Control.new()
-	_title.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_title)
-	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.02, 0.03, 0.1, 0.5)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_title.add_child(bg)
-	# 아래쪽 어둡게(버튼 가독성)
-	var grad := TextureRect.new()
-	var gt := GradientTexture2D.new()
-	var g := Gradient.new()
-	g.set_color(0, Color(0, 0, 0, 0))
-	g.set_color(1, Color(0.01, 0.02, 0.07, 0.75))
-	gt.gradient = g
-	gt.fill_from = Vector2(0, 0)
-	gt.fill_to = Vector2(0, 1)
-	grad.texture = gt
-	grad.set_anchors_preset(Control.PRESET_FULL_RECT)
-	grad.stretch_mode = TextureRect.STRETCH_SCALE
-	grad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_title.add_child(grad)
-	var v := VBoxContainer.new()
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", 14)
-	_title.add_child(v)
-	var logo := TitleLogo.new()
-	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var st := UiKit.stage(_title, null)
+	var full := st.get_parent() as Control
+	var bg := UiKit.rect(BRAND_BG, Vector2.ZERO, Vector2.ZERO, TextureRect.STRETCH_KEEP_ASPECT_COVERED)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	full.add_child(bg)
+	full.move_child(bg, 0)
+	var logo := UiKit.rect(BRAND_LOGO, Vector2(72, 90), Vector2(815, 408))
 	logo.mouse_filter = Control.MOUSE_FILTER_STOP
 	# 로고 5번 탭 → 개발자 메뉴 표시
 	logo.gui_input.connect(func(ev: InputEvent) -> void:
@@ -358,32 +329,27 @@ func _build_title() -> void:
 			_dev_taps += 1
 			if _dev_taps >= 5:
 				set_dev(true))
-	v.add_child(logo)
-	var b11 := _button("KICK OFF", 20)
-	b11.custom_minimum_size = Vector2(380, 78)
-	b11.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	b11.add_theme_stylebox_override("normal", panel_style(Color(0.62, 0.45, 0.06, 0.95), Color(1, 0.88, 0.45), 3, 6))
-	b11.add_theme_color_override("font_color", Color(0.04, 0.06, 0.16))
-	b11.pressed.connect(func() -> void:
-		_title.visible = false
-		start_pressed.emit(11))
-	v.add_child(b11)
-	var sub := _label(PIXEL, 11, Color(CREAM, 0.75), 3)
-	sub.text = "11 VS 11  ·  KOREA - BRAZIL"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(sub)
-	var sb := _button("SETTINGS", 13)
-	sb.icon = TEX_SETTING
-	sb.expand_icon = true
-	sb.custom_minimum_size = Vector2(260, 52)
-	sb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	sb.pressed.connect(func() -> void: _settings.visible = true)
-	v.add_child(sb)
-	var center := func() -> void:
-		var vs := root.get_viewport_rect().size
-		v.position = vs * 0.5 - v.size * 0.5
-	v.resized.connect(center)
-	root.resized.connect(center)
+	st.add_child(logo)
+	var y := 487.0
+	for m: Array in [["quick_match", kickoff_pressed], ["tournament", tournament_pressed], ["settings", Signal()]]:
+		var name := str(m[0])
+		var b := TextureButton.new()
+		b.texture_normal = load(BRAND + name + "_normal.png")
+		b.texture_pressed = load(BRAND + name + "_pressed.png")
+		b.ignore_texture_size = true
+		b.stretch_mode = TextureButton.STRETCH_SCALE
+		b.position = Vector2(220, y)
+		b.size = Vector2(520, 130)
+		b.focus_mode = Control.FOCUS_NONE
+		var sig: Signal = m[1]
+		b.pressed.connect(func() -> void:
+			if sig.is_null():
+				_settings.visible = true
+				return
+			_title.visible = false
+			sig.emit())
+		st.add_child(b)
+		y += 137.0
 
 
 ## 개발자 메뉴(2v2 시험 경기 등). 로고 5회 탭 또는 --dev 로 연다.
@@ -403,6 +369,17 @@ func hide_title() -> void:
 	_title.visible = false
 
 
+func show_title() -> void:
+	_title.visible = true
+
+
+## 국가 선택 후 점수판 팀 표시 갱신
+func set_teams(teams: Array) -> void:
+	for i in 2:
+		_codes[i].text = teams[i]["code"]
+		_chips[i].color = teams[i]["kit"]["shirt"]
+
+
 func title_visible() -> bool:
 	return _title.visible
 
@@ -420,7 +397,10 @@ func set_clock(secs: int, period: String) -> void:
 func banner(text: String, color: Color, secs: float = 1.4, size: int = 96) -> void:
 	if _title.visible:
 		return
-	_banner.text = text
+	var tex: Texture2D = EVENT_TEX.get(text)
+	_banner_img.texture = tex
+	_banner_img.visible = tex != null
+	_banner.text = "" if tex != null else text
 	_banner.add_theme_font_size_override("font_size", size)
 	_banner.add_theme_color_override("font_color", color)
 	_banner_t = secs
@@ -457,14 +437,15 @@ func flash(a: float, color: Color = Color.WHITE) -> void:
 	_flash.color = Color(color, _flash_a)
 
 
-func show_end(title: String, sub: String) -> void:
-	_end_label.text = title
-	_end_sub.text = sub
-	_end_panel.visible = true
-
-
-func hide_end() -> void:
-	_end_panel.visible = false
+func _event_rect(sz: Vector2) -> TextureRect:
+	var r := TextureRect.new()
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	r.custom_minimum_size = sz
+	r.size = sz
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.visible = false
+	return r
 
 
 func update(delta: float) -> void:
@@ -478,6 +459,7 @@ func update(delta: float) -> void:
 		_banner.pivot_offset = _banner.size * 0.5
 		_banner.position = Vector2(0, vs.y * 0.3 - 80)
 		_banner.scale = Vector2(s, s)
+		_banner_img.position = _banner.size * 0.5 - _banner_img.size * 0.5
 		_banner.modulate.a = clampf(_banner_t / 0.3, 0.0, 1.0)
 	else:
 		_banner.visible = false
@@ -495,9 +477,6 @@ func update(delta: float) -> void:
 	_flash.color.a = _flash_a
 	radar.size = Vector2(160, 160 * Radar.aspect())
 	radar.position = Vector2(vs.x - 160 - 92, 12)
-	if _end_panel.visible:
-		_end_panel.size = Vector2(640, 300)
-		_end_panel.position = vs * 0.5 - _end_panel.size * 0.5
 	if _settings.visible:
 		_settings.reset_size()
 		_settings.position = vs * 0.5 - _settings.size * 0.5

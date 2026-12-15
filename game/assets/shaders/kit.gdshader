@@ -19,7 +19,7 @@ uniform vec3 socks_trim : source_color = vec3(1.0, 1.0, 1.0);
 uniform vec3 number_color : source_color = vec3(1.0, 1.0, 1.0);
 uniform vec3 number_edge : source_color = vec3(0.0, 0.0, 0.0);
 uniform int number_value = 0;   // 0 = 번호 없음
-uniform int pattern = 0;        // 0 단색, 1 세로 줄무늬, 2 가로 줄무늬(후프), 3 사선 띠(새시), 4 가슴 띠
+uniform int pattern = 0;        // 0 단색, 1 세로 줄무늬, 2 가로 줄무늬(후프), 3 사선 띠(새시), 4 가슴 띠, 5 셰브론(ㅅ자)
 uniform int collar = 0;         // 0 라운드넥, 1 V넥
 uniform int long_sleeves = 0;   // 1 = 긴소매(골키퍼)
 uniform float stubble = 0.0;    // 0..1 수염 자국
@@ -155,6 +155,11 @@ void fragment() {
 		} else if (pattern == 4) {
 			float band = step(1.22, y) * step(y, 1.32);
 			c = mix(c, shirt2, band);
+		} else if (pattern == 5) {
+			// 셰브론: 가슴 가운데가 꼭짓점인 ㅅ자 띠(uniform_patterns/chevron.png 모양, 셔츠에 UV가 없어 절차로)
+			float dl = abs(y - 1.36 + ax * 0.34);
+			float aa = fwidth(dl);
+			c = mix(c, shirt2, 1.0 - smoothstep(0.03 - aa, 0.03 + aa, dl));
 		}
 		// 칼라(라운드넥 / V넥)
 		float vy = 1.40 + ax * 1.6;

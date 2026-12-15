@@ -1,18 +1,19 @@
-// 관중 띠: 계단 한 줄마다 세운 사각형에 저해상도 픽셀 관중 아틀라스(stadium.gd가 만든다)를 좌석마다 골라 붙인다.
+// 관중 띠: 계단 한 줄마다 세운 사각형에 픽셀 관중 아틀라스(assets/stadium/crowd, 8 외형 × 4 자세)를 좌석마다 골라 붙인다.
 // UV = (좌석 번호, 줄 번호 + 줄 안 위치[위 0]), COLOR = (팀 치우침, 대기 흐림, 그늘, -).
-// 아틀라스: 가로 cols 칸(0..23 A팀 팬, 24..47 B팀 팬, 48..61 일반, 62..63 빈 의자) × 세로 4 프레임
-//   (0 앉음, 1 박수, 2 일어나 팔 듦, 3 머플러·깃발·손 흔들기). 알파 잘라내기(불투명 패스, 섞기 없음).
-// excite가 높을수록 일어나는 좌석이 늘고 프레임 교대 + 들썩임.
+// 자세 행: 0 앉음, 1 박수, 2 만세, 3 머플러. 칸은 정사각이라 가운데 crop만큼만 좌석 폭에 쓴다.
+// 팀 팬은 팀 색에 가까운 외형 열(team_a_cols/team_b_cols, stadium.gd가 고름)에서만 뽑는다. 알파 잘라내기.
+// excite가 높을수록 일어나는 좌석이 늘고 자세 교대 + 들썩임.
 shader_type spatial;
 render_mode diffuse_lambert, specular_disabled, cull_disabled;
 
 uniform sampler2D atlas : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
-uniform float cols = 64.0;
+uniform float cols = 8.0;
 uniform float frames = 4.0;
-uniform vec2 cell_px = vec2(16.0, 32.0);
+uniform vec2 cell_px = vec2(128.0, 128.0);
+uniform float crop = 0.62;
+uniform vec2 team_a_cols = vec2(0.0, 1.0);
+uniform vec2 team_b_cols = vec2(2.0, 3.0);
 uniform float excite = 0.0;
-uniform vec3 team_a : source_color = vec3(0.85, 0.1, 0.1);   // (아틀라스에 이미 구워짐, 호환용)
-uniform vec3 team_b : source_color = vec3(1.0, 0.85, 0.1);
 uniform vec3 haze_col : source_color = vec3(0.74, 0.78, 0.84);
 uniform float empty_frac = 0.05;
 uniform float team_frac = 0.5;
@@ -33,13 +34,13 @@ void fragment() {
 	float r4 = hash(cell + 93.0);
 	float r5 = hash(cell + 7.7);
 	// 칸(인물) 고르기
-	float c;
 	if (r < empty_frac) {
-		c = 62.0 + step(0.5, r2);
-	} else if (r2 < team_frac) {
-		c = (r3 < bias ? 24.0 : 0.0) + floor(r4 * 23.999);
-	} else {
-		c = 48.0 + floor(r4 * 13.999);
+		discard;   // 빈 자리
+	}
+	float c = floor(r4 * 7.999);
+	if (r2 < team_frac) {
+		vec2 tc = r3 < bias ? team_b_cols : team_a_cols;
+		c = r4 < 0.5 ? tc.x : tc.y;
 	}
 	// 프레임: 흥분한 좌석은 일어나 2↔3 교대, 나머지는 가끔 박수
 	float fr = 0.0;
@@ -47,13 +48,13 @@ void fragment() {
 	float t = TIME * (1.6 + 1.6 * r5) + r3 * 20.0;
 	if (r5 < excite * 1.05 - 0.05) {
 		fr = 2.0 + mod(floor(t), 2.0);
-		bob = floor(abs(sin(t * 3.14159)) * 3.0 * excite + 0.5) / cell_px.y;
+		bob = floor(abs(sin(t * 3.14159)) * 3.0 * excite + 0.5) * 0.03;
 	} else if (fract(TIME * 0.11 + r4 * 7.0) > 0.93 - excite * 0.3) {
 		fr = 1.0;
 	}
 	float fy = clamp(f.y + bob, 0.0, 1.0 - 0.5 / cell_px.y);
-	vec2 auv = vec2((c + f.x) / cols, (fr + fy) / frames);
-	vec2 scale = vec2(1.0 / cols, 1.0 / frames);
+	vec2 auv = vec2((c + 0.5 + (f.x - 0.5) * crop) / cols, (fr + fy) / frames);
+	vec2 scale = vec2(crop / cols, 1.0 / frames);
 	vec2 dx = dFdx(UV) * scale;
 	vec2 dy = dFdy(UV) * scale;
 	vec4 tx = textureGrad(atlas, auv, dx, dy);
