@@ -1,6 +1,6 @@
 {
   "_doc": "POC_CORE_SPEC v1.1 [시험값]. 값 변경은 커밋으로 남긴다.",
-  "version": 2,
+  "version": 3,
   "sim": {
     "max_frame_delta_ms": 250,
     "max_ticks_per_frame": 8
@@ -36,6 +36,52 @@
     "shoot": { "speed": 24.0, "theta_low_deg": 3.0, "theta_high_deg": 22.0 },
     "pass":  { "speed": 14.0, "theta_low_deg": 1.0, "theta_high_deg": 30.0 },
     "long":  { "speed": 22.0, "theta_low_deg": 15.0, "theta_high_deg": 40.0 }
+  },
+  "pitch": {
+    "length": 64.0,
+    "width": 40.0,
+    "goal_half_width": 3.66,
+    "goal_height": 2.44,
+    "post_radius": 0.06,
+    "box_depth": 12.0,
+    "box_half_width": 12.0
+  },
+  "player": {
+    "walk_speed": 6.5,
+    "dash_speed": 8.5,
+    "accel": 40.0,
+    "dribble_speed_ratio": 0.85,
+    "dribble_offset": 0.5,
+    "control_radius": 0.7,
+    "trap_height": 1.4,
+    "kick_retouch_ms": 170,
+    "dash_retouch_delay_ms": 250
+  },
+  "match": {
+    "match_seconds": 90,
+    "losstime_max_s": 10,
+    "extra_seconds": 30,
+    "restart_setup_ms": 1500,
+    "restart_timeout_ms": 5000,
+    "goal_pause_ms": 2000
+  },
+  "ai": {
+    "decision_ms": 150,
+    "reaction_ms": 200,
+    "special_prob": 0.15,
+    "shoot_range": 22.0,
+    "tackle_prob": 0.35
+  },
+  "gk": {
+    "reaction_ms": 200,
+    "catch_speed_max": 20.0,
+    "down_ms": 1000,
+    "recover_ms": 350,
+    "hold_max_ms": 4000,
+    "move_speed": 6.0,
+    "dive_speed": 9.0,
+    "reach_stand": 1.0,
+    "reach_dive": 2.5
   },
   "ui": {
     "show_charge_meter": false

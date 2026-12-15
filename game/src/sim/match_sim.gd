@@ -1,0 +1,1410 @@
+## 경기 시뮬레이션 (POC_CORE_SPEC §0.1 틱 순서, §2~§4). sim 전용: Node·Input·전역 난수 없음.
+## 2대2 + GK(팀당 3명). 팀 0은 +x 방향 공격, 팀 1은 −x 방향 공격.
+class_name MatchSim
+extends RefCounted
+
+enum Phase { KICKOFF, PLAY, RESTART, GOAL, END }
+
+const SLOT_COMET: int = 3    # A+B 슛형
+const SLOT_GHOST: int = 6    # B+C 공격보조형
+const SLOT_SWEEP: int = 5    # A+C 수비형
+const SLOT_WALL: int = 7     # A+B+C GK형
+const DT: float = 1.0 / 60.0
+
+var tuning: Tuning
+var rng := RandomNumberGenerator.new()
+var ball := Ball.new()
+var players: Array[SimPlayer] = []
+var tick: int = 0
+var phase: int = Phase.KICKOFF
+var phase_until: int = 0
+var score: Array[int] = [0, 0]
+var clock_ticks: int = 0
+var in_extra: bool = false
+var in_losstime: bool = false
+var losstime_until: int = 0
+var ended: bool = false
+var end_reason: String = ""
+var events: Array[Dictionary] = []      ## 이번 틱 사건(View가 읽음)
+var event_log: Array[Dictionary] = []   ## 누적 사건
+var user_team: int = 0                  ## −1이면 양 팀 AI
+var controlled_id: int = -1
+var recognizer := CommandRecognizer.new()
+var pass_info: Dictionary = {}
+var curve_watch: Dictionary = {}
+var restart: Dictionary = {}
+var kickoff_team: int = 0
+var stats: Dictionary = {"shots": [0, 0], "saves": [0, 0], "fouls": [0, 0], "specials": [0, 0], "kicks": 0}
+
+# 조정값
+var L: float = 64.0
+var W: float = 40.0
+var goal_hw: float = 3.66
+var goal_h: float = 2.44
+var box_depth: float = 12.0
+var box_hw: float = 12.0
+var walk_speed: float = 6.5
+var dash_speed: float = 8.5
+var accel: float = 40.0
+var dribble_ratio: float = 0.85
+var dribble_offset: float = 0.5
+var control_radius: float = 0.7
+var trap_height: float = 1.4
+var kick_retouch: int = 10
+var dash_retouch: int = 15
+var restart_setup: int = 90
+var restart_timeout: int = 300
+var goal_pause: int = 120
+var ai_decision: int = 9
+var ai_reaction: int = 12
+var ai_special_prob: float = 0.15
+var ai_shoot_range: float = 22.0
+var ai_tackle_prob: float = 0.35
+var gk_reaction: int = 12
+var gk_catch_speed: float = 20.0
+var gk_down: int = 60
+var gk_recover: int = 21
+var gk_hold_max: int = 240
+var gk_speed: float = 6.0
+var gk_dive_speed: float = 9.0
+var gk_reach_stand: float = 1.0
+var gk_reach_dive: float = 2.5
+var losstime_max: int = 600
+var extra_ticks: int = 1800
+var curve_window: int = 12
+var curve_accel_val: float = 6.0
+var curve_ticks_len: int = 42
+var dash_window: int = 15
+
+# 사용자 대시 입력 추적
+var _last_dir: int = 0
+var _last_dir_tick: int = -100
+var _prev_dir: int = 0
+var _possession_team: int = -1
+
+
+func _init(p_tuning: Tuning = null, seed_value: int = 1, p_user_team: int = 0) -> void:
+	tuning = p_tuning if p_tuning != null else Tuning.load_from()
+	rng.seed = seed_value
+	user_team = p_user_team
+	_configure()
+	_build_players()
+	ball.colliders = _goal_colliders()
+	kickoff_team = 0
+	_setup_kickoff(kickoff_team)
+
+
+func _v(key: String, def: Variant) -> Variant:
+	return tuning.get_value(key, def) if tuning != null else def
+
+
+func _ms(key: String, def: float) -> int:
+	return SimClock.ms_to_ticks(float(_v(key, def)))
+
+
+func _configure() -> void:
+	ball.configure(tuning)
+	recognizer.configure(tuning)
+	L = float(_v("pitch.length", L)); W = float(_v("pitch.width", W))
+	goal_hw = float(_v("pitch.goal_half_width", goal_hw)); goal_h = float(_v("pitch.goal_height", goal_h))
+	box_depth = float(_v("pitch.box_depth", box_depth)); box_hw = float(_v("pitch.box_half_width", box_hw))
+	walk_speed = float(_v("player.walk_speed", walk_speed)); dash_speed = float(_v("player.dash_speed", dash_speed))
+	accel = float(_v("player.accel", accel)); dribble_ratio = float(_v("player.dribble_speed_ratio", dribble_ratio))
+	dribble_offset = float(_v("player.dribble_offset", dribble_offset))
+	control_radius = float(_v("player.control_radius", control_radius)); trap_height = float(_v("player.trap_height", trap_height))
+	kick_retouch = _ms("player.kick_retouch_ms", 170); dash_retouch = _ms("player.dash_retouch_delay_ms", 250)
+	clock_ticks = int(_v("match.match_seconds", 90)) * 60
+	losstime_max = int(_v("match.losstime_max_s", 10)) * 60
+	extra_ticks = int(_v("match.extra_seconds", 30)) * 60
+	restart_setup = _ms("match.restart_setup_ms", 1500); restart_timeout = _ms("match.restart_timeout_ms", 5000)
+	goal_pause = _ms("match.goal_pause_ms", 2000)
+	ai_decision = _ms("ai.decision_ms", 150); ai_reaction = _ms("ai.reaction_ms", 200)
+	ai_special_prob = float(_v("ai.special_prob", ai_special_prob)); ai_shoot_range = float(_v("ai.shoot_range", ai_shoot_range))
+	ai_tackle_prob = float(_v("ai.tackle_prob", ai_tackle_prob))
+	gk_reaction = _ms("gk.reaction_ms", 200); gk_catch_speed = float(_v("gk.catch_speed_max", gk_catch_speed))
+	gk_down = _ms("gk.down_ms", 1000); gk_recover = _ms("gk.recover_ms", 350); gk_hold_max = _ms("gk.hold_max_ms", 4000)
+	gk_speed = float(_v("gk.move_speed", gk_speed)); gk_dive_speed = float(_v("gk.dive_speed", gk_dive_speed))
+	gk_reach_stand = float(_v("gk.reach_stand", gk_reach_stand)); gk_reach_dive = float(_v("gk.reach_dive", gk_reach_dive))
+	curve_window = _ms("input.curve_window_ms", 200); curve_accel_val = float(_v("input.curve_accel", 6.0))
+	curve_ticks_len = _ms("input.curve_duration_ms", 700); dash_window = _ms("input.dash_double_window_ms", 250)
+
+
+func _build_players() -> void:
+	var id := 0
+	for team in 2:
+		for i in 3:
+			var p := SimPlayer.new()
+			p.id = id
+			p.team = team
+			p.is_gk = i == 0
+			p.number = 1 if i == 0 else 8 + i
+			p.role = "gk" if p.is_gk else ""
+			players.append(p)
+			id += 1
+
+
+func _goal_colliders() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var pr: float = float(_v("pitch.post_radius", 0.06))
+	for sx in [-1.0, 1.0]:
+		var x: float = sx * L * 0.5
+		for sy in [-1.0, 1.0]:
+			var y: float = sy * (goal_hw + pr)
+			out.append({"a": Vector3(x, y, 0.0), "b": Vector3(x, y, goal_h + pr), "radius": pr})
+		out.append({"a": Vector3(x, -(goal_hw + pr), goal_h + pr), "b": Vector3(x, goal_hw + pr, goal_h + pr), "radius": pr})
+	return out
+
+
+# ---------------- 좌표 보조 ----------------
+
+func attack_sign(team: int) -> float:
+	return 1.0 if team == 0 else -1.0
+
+
+func goal_center(team_attacking: int) -> Vector2:
+	return Vector2(attack_sign(team_attacking) * L * 0.5, 0.0)
+
+
+func own_goal(team: int) -> Vector2:
+	return Vector2(-attack_sign(team) * L * 0.5, 0.0)
+
+
+func in_own_box(team: int, p: Vector2) -> bool:
+	var g := own_goal(team)
+	return absf(p.x - g.x) <= box_depth and absf(p.y) <= box_hw
+
+
+func ball2() -> Vector2:
+	return Vector2(ball.pos.x, ball.pos.y)
+
+
+func get_player(id: int) -> SimPlayer:
+	return players[id] if id >= 0 and id < players.size() else null
+
+
+func holder() -> SimPlayer:
+	if ball.state == Ball.State.ATTACHED or ball.state == Ball.State.HELD:
+		return get_player(ball.owner_id)
+	return null
+
+
+func team_players(team: int, include_gk: bool = true) -> Array[SimPlayer]:
+	var out: Array[SimPlayer] = []
+	for p in players:
+		if p.team == team and not p.sent_off and (include_gk or not p.is_gk):
+			out.append(p)
+	return out
+
+
+func gk_of(team: int) -> SimPlayer:
+	for p in players:
+		if p.team == team and p.is_gk:
+			return p
+	return null
+
+
+func _emit(type: String, data: Dictionary = {}) -> void:
+	var e := data.duplicate()
+	e["type"] = type
+	e["tick"] = tick
+	events.append(e)
+	event_log.append(e)
+
+
+# ---------------- 진행 ----------------
+
+## 한 틱 진행. input은 사용자 팀 입력(사용자 팀이 없으면 무시).
+func step(input: InputFrame = null) -> void:
+	events.clear()
+	if ended:
+		return
+	tick += 1
+	match phase:
+		Phase.KICKOFF, Phase.RESTART:
+			_ai_positioning(true)
+			_move_players()
+			_sync_ball_to_holder()
+			if tick >= phase_until:
+				phase = Phase.PLAY
+				_emit("play")
+		Phase.GOAL:
+			_move_players()
+			if tick >= phase_until:
+				if _check_end_after_goal():
+					return
+				_setup_kickoff(kickoff_team)
+		Phase.PLAY:
+			_play_tick(input)
+	_update_possession_team()
+
+
+func _play_tick(input: InputFrame) -> void:
+	# 1~2. 입력 → 명령
+	if user_team >= 0 and input != null:
+		_user_input(input)
+	# 3. AI
+	_ai_tick()
+	_gk_tick()
+	# 4. 이동·동작
+	_actions_tick()
+	_move_players()
+	# 5. 볼
+	var prev: Vector3 = ball.pos
+	if ball.is_loose():
+		_apply_curve_watch(input)
+		ball.step(DT)
+		for e in ball.events:
+			if e["type"] == "post":
+				_emit("post")
+	else:
+		_sync_ball_to_holder()
+	# 6. 접촉
+	_contacts()
+	# 7. 규칙
+	if _check_goal(prev):
+		return
+	if _check_out():
+		return
+	_restart_hold_tick()
+	_clock_tick()
+
+
+# ---------------- 사용자 입력 ----------------
+
+func controlled() -> SimPlayer:
+	return get_player(controlled_id)
+
+
+func team_has_ball(team: int) -> bool:
+	var h := holder()
+	return h != null and h.team == team
+
+
+func _user_input(f: InputFrame) -> void:
+	var me := controlled()
+	if me == null or me.sent_off:
+		_switch_player(user_team)
+		me = controlled()
+		if me == null:
+			return
+	var owned := team_has_ball(user_team)
+	var in_flight: bool = not pass_info.is_empty() and ball.is_loose() and pass_info.get("team", -1) == user_team
+	var cmds := recognizer.step(tick, f, owned, in_flight)
+	# 이동(대시 판정 §1.6)
+	_user_move(me, f)
+	for c in cmds:
+		_apply_command(me, c, true)
+
+
+func _user_move(me: SimPlayer, f: InputFrame) -> void:
+	if f.dir != 0 and f.dir != _prev_dir:
+		if f.dir == _last_dir and tick - _last_dir_tick <= dash_window and not me.dashing:
+			_start_dash(me, f.dir)
+		_last_dir = f.dir
+		_last_dir_tick = tick
+	if me.dashing and f.dir != me.dash_dir:
+		me.dashing = false
+	_prev_dir = f.dir
+	if me.busy(tick) and me.action != "ghost":
+		return
+	if me.action == "restart_hold":
+		return
+	var mv := f.move
+	if mv.length() > 1.0:
+		mv = mv.normalized()
+	if mv.length() < 0.25:
+		mv = Vector2.ZERO
+	me.ai_move = mv.normalized() if mv != Vector2.ZERO else Vector2.ZERO
+
+
+func _start_dash(me: SimPlayer, d: int) -> void:
+	me.dashing = true
+	me.dash_dir = d
+	_emit("dash", {"id": me.id})
+	if holder() == me and ball.state == Ball.State.ATTACHED:
+		var dv := InputFrame.dir_vector(d)
+		ball.pos = Vector3(me.pos.x + dv.x * 0.6, me.pos.y + dv.y * 0.6, ball.r)
+		ball.launch(Vector3(dv.x, dv.y, 0.0) * dash_speed * 1.25)
+		me.no_touch_until = tick + dash_retouch
+		_emit("dash_release", {"id": me.id})
+
+
+## 명령 적용(사용자·AI 공통). §1.3 의미표.
+func _apply_command(p: SimPlayer, c: Dictionary, from_user: bool) -> void:
+	var kind: String = c["kind"]
+	var dv := InputFrame.dir_vector(int(c.get("dir", 0)))
+	var h := holder()
+	if p.action == "ghost" and kind in ["shoot", "pass", "long"]:
+		return  # 고스트 드리블 약점: 지속 중 킥 불가
+	match kind:
+		"shoot", "pass", "long":
+			var kicker := p
+			if h != null and h.team == p.team and h.is_gk:
+				kicker = h   # GK 보유 중 배급
+			if holder() != kicker:
+				# 공중볼 다이렉트(§2.6): 도달 범위 안이면 찬다
+				if ball.is_loose() and kicker.pos.distance_to(ball2()) < 1.2 and ball.pos.z < 2.2 and kicker.can_touch(tick):
+					_kick(kicker, kind, float(c.get("hold_ms", 80.0)), dv, from_user, bool(c.get("onetwo", false)))
+				return
+			_kick(kicker, kind, float(c.get("hold_ms", 80.0)), dv, from_user, bool(c.get("onetwo", false)))
+		"lift":
+			if h == p:
+				ball.launch(Vector3(p.facing.x * 0.8, p.facing.y * 0.8, 4.0))
+				ball.last_touch_team = p.team
+				p.no_touch_until = tick + 4
+		"slide":
+			_start_slide(p, dv if dv != Vector2.ZERO else (ball2() - p.pos).normalized(), false)
+		"shoulder":
+			_start_shoulder(p)
+		"switch":
+			_switch_player(p.team)
+		"special":
+			_special(p, int(c["mask"]), dv, from_user)
+		"onetwo":
+			if not pass_info.is_empty():
+				pass_info["onetwo"] = true
+				_emit("onetwo")
+
+
+func _switch_player(team: int) -> void:
+	var best: SimPlayer = null
+	var bd := INF
+	for p in team_players(team, false):
+		if p.id == controlled_id:
+			continue
+		var d := p.pos.distance_to(ball2())
+		if d < bd:
+			bd = d
+			best = p
+	if best != null:
+		_set_controlled(best.id)
+
+
+func _set_controlled(id: int) -> void:
+	if id == controlled_id:
+		return
+	var old := controlled()
+	if old != null:
+		old.dashing = false
+	controlled_id = id
+	recognizer.cancel_all(0)
+	_emit("switch", {"id": id})
+
+
+# ---------------- 킥 ----------------
+
+func _kick(p: SimPlayer, kind: String, hold_ms: float, dv: Vector2, from_user: bool, onetwo: bool) -> void:
+	var u: float = clampf((hold_ms - 80.0) / 520.0, 0.0, 1.0)
+	var target := Vector2.ZERO
+	var speed: float = 14.0
+	var theta: float = 0.0
+	var dir2 := Vector2.ZERO
+	var receiver: SimPlayer = null
+	if p.is_gk and kind == "shoot":
+		kind = "long"
+	match kind:
+		"shoot":
+			var gc := goal_center(p.team)
+			var aim_y: float = clampf(dv.y * 2.6 + rng.randf_range(-0.8, 0.8), -goal_hw + 0.4, goal_hw - 0.4)
+			target = Vector2(gc.x, aim_y)
+			dir2 = (target - p.pos).normalized()
+			speed = float(_v("kick.shoot.speed", 24.0))
+			theta = lerpf(float(_v("kick.shoot.theta_low_deg", 3.0)), float(_v("kick.shoot.theta_high_deg", 22.0)), u)
+			stats["shots"][p.team] += 1
+			_emit("shot", {"id": p.id, "team": p.team})
+		"pass":
+			var want := dv if dv != Vector2.ZERO else p.facing
+			receiver = pass_target(p, want)
+			theta = lerpf(float(_v("kick.pass.theta_low_deg", 1.0)), float(_v("kick.pass.theta_high_deg", 30.0)), u)
+			if receiver != null:
+				var dist := p.pos.distance_to(receiver.pos)
+				var est := dist / 14.0
+				target = receiver.pos + receiver.vel * est * 0.8
+				dir2 = (target - p.pos).normalized()
+				var d2 := p.pos.distance_to(target)
+				if theta < 10.0:
+					speed = clampf(sqrt(2.0 * ball.roll_decel * d2) + 4.0, 9.0, 18.0)
+				else:
+					speed = clampf(sqrt(d2 * ball.g / maxf(sin(deg_to_rad(2.0 * theta)), 0.2)), 8.0, 22.0)
+			else:
+				dir2 = want.normalized()
+				speed = float(_v("kick.pass.speed", 14.0))
+		"long":
+			var want2 := dv if dv != Vector2.ZERO else p.facing
+			dir2 = want2.normalized()
+			speed = float(_v("kick.long.speed", 22.0))
+			theta = lerpf(float(_v("kick.long.theta_low_deg", 15.0)), float(_v("kick.long.theta_high_deg", 40.0)), u)
+	if dir2 == Vector2.ZERO:
+		dir2 = Vector2(attack_sign(p.team), 0.0)
+	var th := deg_to_rad(theta)
+	var start := p.pos + dir2 * 0.45
+	if p.is_gk and ball.state == Ball.State.HELD:
+		ball.pos = Vector3(start.x, start.y, 0.6 if kind == "pass" else ball.r)
+		p.gk_state = "IDLE"
+	else:
+		ball.pos = Vector3(start.x, start.y, maxf(ball.pos.z, ball.r))
+	ball.special_kind = ""
+	ball.launch(Vector3(dir2.x * speed * cos(th), dir2.y * speed * cos(th), speed * sin(th)))
+	ball.last_touch_team = p.team
+	ball.last_touch_id = p.id
+	p.no_touch_until = tick + kick_retouch
+	p.facing = dir2
+	p.action = "kick"
+	p.action_until = tick + 8
+	stats["kicks"] += 1
+	pass_info = {}
+	if kind == "pass" and receiver != null:
+		pass_info = {"from": p.id, "to": receiver.id, "team": p.team, "tick": tick, "onetwo": onetwo}
+	if from_user:
+		curve_watch = {"start": tick + 1, "end": tick + curve_window, "dir": dir2, "set": false}
+	_emit("kick", {"id": p.id, "kind": kind, "speed": speed, "theta": theta})
+
+
+## §2.5 패스 타깃: 방향 ±45°, 35m 이내, 최단 거리 → 0.5m 이내면 각도 차 → 번호.
+func pass_target(p: SimPlayer, want: Vector2) -> SimPlayer:
+	var best: SimPlayer = null
+	var best_d := INF
+	var best_a := INF
+	var w := want.normalized()
+	for q in team_players(p.team, false):
+		if q == p:
+			continue
+		var to := q.pos - p.pos
+		var d := to.length()
+		if d < 0.1 or d > 35.0:
+			continue
+		var a := absf(rad_to_deg(w.angle_to(to)))
+		if a > 45.0:
+			continue
+		var better := false
+		if best == null or d < best_d - 0.5:
+			better = true
+		elif absf(d - best_d) <= 0.5:
+			if a < best_a - 1e-6 or (absf(a - best_a) <= 1e-6 and q.number < best.number):
+				better = true
+		if better:
+			best = q
+			best_d = d
+			best_a = a
+	return best
+
+
+func _apply_curve_watch(input: InputFrame) -> void:
+	if curve_watch.is_empty() or input == null:
+		return
+	if tick > int(curve_watch["end"]):
+		curve_watch = {}
+		return
+	if tick < int(curve_watch["start"]) or curve_watch["set"]:
+		return
+	var kd: Vector2 = curve_watch["dir"]
+	var perp := Vector2(-kd.y, kd.x)
+	var comp := InputFrame.dir_vector(input.dir).dot(perp)
+	if absf(comp) > 0.3:
+		curve_watch["set"] = true
+		ball.curve_accel = perp * signf(comp) * curve_accel_val
+		ball.curve_ticks = curve_ticks_len
+		_emit("curve", {"sign": signf(comp)})
+
+
+# ---------------- 태클·필살기 ----------------
+
+func _start_slide(p: SimPlayer, d: Vector2, sweep: bool) -> void:
+	if p.busy(tick) or p.is_gk or team_has_ball(p.team):
+		return
+	p.action = "sweep" if sweep else "slide"
+	p.action_until = tick + (45 if sweep else 27)
+	p.action_dir = d.normalized()
+	p.action_hit = false
+	p.dashing = false
+	_emit("slide", {"id": p.id, "sweep": sweep})
+
+
+func _start_shoulder(p: SimPlayer) -> void:
+	if p.busy(tick) or p.is_gk or team_has_ball(p.team):
+		return
+	var tgt := ball2()
+	p.action = "shoulder"
+	p.action_until = tick + 15
+	p.action_dir = (tgt - p.pos).normalized() if tgt.distance_to(p.pos) > 0.01 else p.facing
+	p.action_hit = false
+	_emit("shoulder", {"id": p.id})
+
+
+func _special(p: SimPlayer, mask: int, dv: Vector2, from_user: bool) -> void:
+	var h := holder()
+	var owned := h != null and h.team == p.team
+	var ok := false
+	match mask:
+		SLOT_COMET:
+			if owned and h == p and not p.is_gk:
+				p.action = "comet"
+				p.action_until = tick + 18
+				p.action_dir = dv
+				ok = true
+		SLOT_GHOST:
+			if owned and h == p and not p.is_gk:
+				p.action = "ghost"
+				p.action_until = tick + 120
+				ok = true
+		SLOT_SWEEP:
+			if not owned and not p.is_gk:
+				var d := dv if dv != Vector2.ZERO else (ball2() - p.pos).normalized()
+				p.action = ""
+				_start_slide(p, d, true)
+				ok = p.action == "sweep"
+		SLOT_WALL:
+			var gk := gk_of(p.team)
+			if not owned and gk != null and in_own_box(p.team, ball2()) and gk.gk_state != "DOWN":
+				gk.gk_wall_until = tick + 60
+				gk.gk_state = "IDLE"
+				ok = true
+	if ok:
+		stats["specials"][p.team] += 1
+		var sname: String = {SLOT_COMET: "comet", SLOT_GHOST: "ghost", SLOT_SWEEP: "sweep", SLOT_WALL: "wall"}[mask]
+		_emit("special", {"id": p.id, "team": p.team, "name": sname})
+		if from_user:
+			recognizer.set_busy(p.action_until if p.action != "" else tick + 30)
+	else:
+		_emit("special_blocked", {"id": p.id, "mask": mask})
+
+
+func _actions_tick() -> void:
+	for p in players:
+		if p.sent_off:
+			continue
+		if p.action != "" and tick >= p.action_until:
+			var a := p.action
+			p.action = ""
+			match a:
+				"comet":
+					if holder() == p:
+						_comet_shot(p)
+				"sweep":
+					if not p.action_hit:
+						p.action = "down"
+						p.action_until = tick + 72
+				"slide":
+					p.action = "down"
+					p.action_until = tick + 12
+				"ghost":
+					p.tired_until = tick + 60
+		match p.action:
+			"slide", "sweep":
+				_slide_contact(p)
+			"shoulder":
+				_shoulder_contact(p)
+
+
+func _comet_shot(p: SimPlayer) -> void:
+	var gc := goal_center(p.team)
+	var aim_y: float = clampf(p.action_dir.y * 2.8 + rng.randf_range(-1.0, 1.0), -goal_hw + 0.3, goal_hw - 0.3)
+	var d := (Vector2(gc.x, aim_y) - p.pos).normalized()
+	var th := deg_to_rad(5.0)
+	ball.pos = Vector3(p.pos.x + d.x * 0.45, p.pos.y + d.y * 0.45, ball.r)
+	ball.launch(Vector3(d.x * 33.0 * cos(th), d.y * 33.0 * cos(th), 33.0 * sin(th)))
+	ball.special_kind = "comet"
+	ball.curve_accel = Vector2(-d.y, d.x) * 9.0 * (1.0 if rng.randf() < 0.5 else -1.0)
+	ball.curve_ticks = 20
+	ball.last_touch_team = p.team
+	ball.last_touch_id = p.id
+	p.no_touch_until = tick + kick_retouch
+	p.action = "kick"
+	p.action_until = tick + 20
+	stats["shots"][p.team] += 1
+	_emit("shot", {"id": p.id, "team": p.team, "special": "comet"})
+
+
+func _slide_contact(p: SimPlayer) -> void:
+	if p.action_hit:
+		return
+	var reach: float = 1.6 if p.action == "sweep" else 0.9
+	var h := holder()
+	if h != null and h.team != p.team and not h.is_gk:
+		if h.action == "ghost":
+			return  # 고스트 드리블: 태클 무효
+		var to_h := h.pos.distance_to(p.pos)
+		var to_ball := ball2().distance_to(p.pos)
+		if to_ball < reach:
+			p.action_hit = true
+			_knock_ball(p, p.action_dir * 7.0, h)
+			h.action = "stumble"
+			h.action_until = tick + 30
+		elif to_h < 0.7:
+			p.action_hit = true
+			_foul(p, h, p.action_dir)
+	elif ball.is_loose() and ball.pos.z < 0.6 and ball2().distance_to(p.pos) < reach:
+		p.action_hit = true
+		_knock_ball(p, p.action_dir * 7.0, null)
+
+
+func _shoulder_contact(p: SimPlayer) -> void:
+	if p.action_hit:
+		return
+	var h := holder()
+	if h == null or h.team == p.team or h.is_gk or h.action == "ghost":
+		return
+	if h.pos.distance_to(p.pos) < 1.0:
+		p.action_hit = true
+		var behind := h.facing.dot((h.pos - p.pos).normalized()) > 0.5
+		if behind:
+			_foul(p, h, p.action_dir)
+		else:
+			_knock_ball(p, p.action_dir * 5.0, h)
+			h.action = "stumble"
+			h.action_until = tick + 20
+
+
+func _knock_ball(by: SimPlayer, v: Vector2, from: SimPlayer) -> void:
+	ball.state = Ball.State.ROLL
+	ball.owner_id = -1
+	ball.pos.z = ball.r
+	ball.launch(Vector3(v.x, v.y, 0.0))
+	ball.last_touch_team = by.team
+	ball.last_touch_id = by.id
+	if from != null:
+		from.no_touch_until = tick + 20
+	pass_info = {}
+	_emit("tackle_win", {"id": by.id})
+
+
+func _foul(by: SimPlayer, victim: SimPlayer, d: Vector2) -> void:
+	stats["fouls"][by.team] += 1
+	var behind := victim.facing.dot(d.normalized()) > cos(deg_to_rad(60.0))
+	victim.action = "down"
+	victim.action_until = tick + 40
+	var card := ""
+	if behind:
+		var r := rng.randf()
+		if r < 0.05:
+			card = "red"
+		elif r < 0.35:
+			card = "yellow"
+			by.yellow += 1
+			if by.yellow >= 2:
+				card = "red"
+	_emit("foul", {"id": by.id, "victim": victim.id, "card": card})
+	if card == "red":
+		by.sent_off = true
+		by.pos = Vector2(0, W * 0.5 + 6.0)
+		if controlled_id == by.id:
+			_switch_player(by.team)
+		if team_players(by.team, false).is_empty():
+			_end("INSUFFICIENT_PLAYERS_POC")
+			return
+	var spot := victim.pos
+	if in_own_box(by.team, spot):
+		var g := own_goal(by.team)
+		spot.x = g.x + attack_sign(by.team) * (box_depth + 1.0)
+	_setup_restart("free_kick", victim.team, spot)
+
+
+# ---------------- 접촉·소유 ----------------
+
+func _contacts() -> void:
+	if not ball.is_loose():
+		return
+	var b2 := ball2()
+	var best: SimPlayer = null
+	var bd := INF
+	for p in players:
+		if p.sent_off or p.is_gk or not p.can_touch(tick) or p.action in ["slide", "sweep", "comet"]:
+			continue
+		var d := p.pos.distance_to(b2)
+		var reach := control_radius if ball.pos.z < 0.5 else (control_radius + 0.15 if ball.pos.z < trap_height else -1.0)
+		if d < reach and d < bd:
+			bd = d
+			best = p
+	if best != null:
+		_attach(best)
+
+
+func _attach(p: SimPlayer) -> void:
+	var prev_team := ball.last_touch_team
+	ball.state = Ball.State.ATTACHED
+	ball.owner_id = p.id
+	ball.vel = Vector3.ZERO
+	ball.curve_accel = Vector2.ZERO
+	ball.curve_ticks = 0
+	ball.special_kind = ""
+	ball.last_touch_team = p.team
+	ball.last_touch_id = p.id
+	curve_watch = {}
+	_emit("control", {"id": p.id, "team": p.team})
+	if p.team == user_team and not p.is_gk:
+		_set_controlled(p.id)
+	# 원투: 받는 선수가 첫 터치로 되돌려 준다
+	if not pass_info.is_empty() and pass_info.get("onetwo", false) and pass_info["to"] == p.id:
+		var back := get_player(int(pass_info["from"]))
+		pass_info = {}
+		if back != null and not back.sent_off:
+			var lead := back.pos + Vector2(attack_sign(p.team) * 6.0, 0.0)
+			var d := (lead - p.pos)
+			_kick_to(p, lead, clampf(sqrt(2.0 * ball.roll_decel * d.length()) + 4.0, 9.0, 18.0))
+			pass_info = {"from": p.id, "to": back.id, "team": p.team, "tick": tick, "onetwo": false}
+			_emit("onetwo_return", {"id": p.id})
+	else:
+		pass_info = {}
+	if prev_team != p.team:
+		_emit("turnover", {"team": p.team})
+
+
+func _kick_to(p: SimPlayer, target: Vector2, speed: float) -> void:
+	var d := (target - p.pos).normalized()
+	ball.pos = Vector3(p.pos.x + d.x * 0.45, p.pos.y + d.y * 0.45, ball.r)
+	ball.launch(Vector3(d.x * speed, d.y * speed, 0.0))
+	ball.last_touch_team = p.team
+	ball.last_touch_id = p.id
+	p.no_touch_until = tick + kick_retouch
+
+
+func _sync_ball_to_holder() -> void:
+	var h := holder()
+	if h == null:
+		return
+	if ball.state == Ball.State.HELD:
+		ball.pos = Vector3(h.pos.x + h.facing.x * 0.3, h.pos.y + h.facing.y * 0.3, 1.0)
+	else:
+		var off := h.facing * dribble_offset
+		ball.pos = Vector3(h.pos.x + off.x, h.pos.y + off.y, ball.r)
+	ball.vel = Vector3(h.vel.x, h.vel.y, 0.0)
+
+
+func _update_possession_team() -> void:
+	var h := holder()
+	var t := h.team if h != null else -1
+	if t != _possession_team:
+		if _possession_team == user_team and t != user_team and user_team >= 0:
+			recognizer.cancel_all(0)
+		_possession_team = t
+
+
+# ---------------- 이동 ----------------
+
+func _move_players() -> void:
+	for p in players:
+		if p.sent_off:
+			continue
+		var target_v := Vector2.ZERO
+		var a := p.action
+		if a in ["slide", "sweep"] and tick < p.action_until:
+			target_v = p.action_dir * (11.0 if a == "sweep" else 10.0)
+			p.vel = target_v
+		elif a == "shoulder" and tick < p.action_until:
+			p.vel = p.action_dir * 8.0
+		elif a in ["down", "stumble", "comet", "restart_hold"] and tick < p.action_until or a == "restart_hold":
+			p.vel = p.vel.move_toward(Vector2.ZERO, accel * DT)
+		else:
+			var spd := walk_speed
+			if p.is_gk:
+				spd = gk_dive_speed if p.gk_diving else gk_speed
+				if p.gk_wall_until > tick:
+					spd = 9.0
+			elif p.dashing or (p.id != controlled_id or user_team < 0) and p.role == "chaser":
+				spd = dash_speed if p.dashing else walk_speed * 1.05
+			if holder() == p and ball.state == Ball.State.ATTACHED:
+				spd *= dribble_ratio * (1.15 if p.action == "ghost" else 1.0)
+			if tick < p.tired_until:
+				spd *= 0.8
+			var mv := p.ai_move
+			if p.dashing:
+				mv = InputFrame.dir_vector(p.dash_dir)
+			target_v = mv * spd
+			p.vel = p.vel.move_toward(target_v, accel * DT)
+		p.pos += p.vel * DT
+		if p.vel.length() > 0.3 and not (a in ["slide", "sweep", "down"] and tick < p.action_until):
+			p.facing = p.vel.normalized()
+		var mx := L * 0.5 + 2.0
+		var my := W * 0.5 + 1.5
+		p.pos.x = clampf(p.pos.x, -mx, mx)
+		p.pos.y = clampf(p.pos.y, -my, my)
+		if p.is_gk:
+			var g := own_goal(p.team)
+			p.pos.x = clampf(p.pos.x, minf(g.x, g.x + attack_sign(p.team) * box_depth), maxf(g.x, g.x + attack_sign(p.team) * box_depth))
+			p.pos.y = clampf(p.pos.y, -box_hw, box_hw)
+
+
+# ---------------- 필드 AI (§4.1, §4.2) ----------------
+
+func _ai_tick() -> void:
+	for team in 2:
+		_assign_roles(team)
+	for p in players:
+		if p.sent_off or p.is_gk:
+			continue
+		var user_ctrl := p.team == user_team and p.id == controlled_id
+		if user_ctrl:
+			continue
+		_ai_field(p)
+
+
+func _time_to(p: SimPlayer, target: Vector2) -> float:
+	return p.pos.distance_to(target) / walk_speed
+
+
+func _assign_roles(team: int) -> void:
+	var h := holder()
+	var field := team_players(team, false)
+	if field.is_empty():
+		return
+	if h != null and h.team == team:
+		for p in field:
+			p.role = "carrier" if p == h else "support"
+		return
+	# 수비·루즈볼: 도달 시간 최소 1명이 chaser (히스테리시스 0.3초)
+	var target := ball2() + Vector2(ball.vel.x, ball.vel.y) * 0.3
+	var cur: SimPlayer = null
+	for p in field:
+		if p.role == "chaser":
+			cur = p
+	var best: SimPlayer = field[0]
+	for p in field:
+		if _time_to(p, target) < _time_to(best, target):
+			best = p
+	if cur == null or _time_to(best, target) < _time_to(cur, target) - 0.3:
+		cur = best
+	for p in field:
+		p.role = "chaser" if p == cur else "cover"
+
+
+func _ai_field(p: SimPlayer) -> void:
+	var h := holder()
+	var b2 := ball2()
+	var sign := attack_sign(p.team)
+	match p.role:
+		"carrier":
+			if tick >= p.ai_next:
+				p.ai_next = tick + ai_decision
+				_ai_carrier(p)
+		"support":
+			var c := h.pos if h != null else b2
+			var side: float = -1.0 if c.y > 0 else 1.0
+			var tgt := Vector2(c.x + sign * 11.0, clampf(c.y + side * 9.0, -W * 0.4, W * 0.4))
+			tgt.x = clampf(tgt.x, -L * 0.45, L * 0.45)
+			_ai_go(p, tgt, 1.2)
+		"chaser":
+			var tgt2 := b2 + Vector2(ball.vel.x, ball.vel.y) * minf(p.pos.distance_to(b2) / walk_speed, 0.6)
+			if h != null:
+				tgt2 = h.pos + h.vel * 0.15
+			_ai_go(p, tgt2, 0.0)
+			if h != null and h.team != p.team and not h.is_gk and tick >= p.ai_next:
+				p.ai_next = tick + ai_decision
+				var d := p.pos.distance_to(h.pos)
+				var from_front: bool = h.facing.dot((p.pos - h.pos).normalized()) > -0.2
+				if d < 1.6 and from_front and rng.randf() < ai_tackle_prob:
+					if p.team != user_team and rng.randf() < ai_special_prob * 0.5 and d < 2.2:
+						_special(p, SLOT_SWEEP, (h.pos - p.pos).normalized(), false)
+					elif rng.randf() < 0.6:
+						_start_shoulder(p)
+					else:
+						_start_slide(p, (h.pos - p.pos).normalized(), false)
+				elif p.team != user_team and h.pos.distance_to(own_goal(p.team)) < box_depth + 2.0 and rng.randf() < ai_special_prob * 0.3:
+					_special(p, SLOT_WALL, Vector2.ZERO, false)
+		_:
+			var g := own_goal(p.team)
+			var tgt3 := g + (b2 - g) * 0.45
+			tgt3.y = clampf(b2.y * 0.6, -W * 0.35, W * 0.35)
+			_ai_go(p, tgt3, 1.0)
+
+
+func _ai_go(p: SimPlayer, tgt: Vector2, slack: float) -> void:
+	var d := tgt - p.pos
+	if d.length() <= slack:
+		p.ai_move = Vector2.ZERO
+	else:
+		p.ai_move = d.normalized() * clampf(d.length() / 2.0, 0.3, 1.0)
+
+
+func _ai_carrier(p: SimPlayer) -> void:
+	if p.action == "restart_hold" or p.busy(tick):
+		return
+	var gc := goal_center(p.team)
+	var dist := p.pos.distance_to(gc)
+	var ang := _goal_angle(p.pos, p.team)
+	var nearest := _nearest_opponent(p)
+	var nd := nearest.pos.distance_to(p.pos) if nearest != null else INF
+	if dist < ai_shoot_range + 4.0 and rng.randf() < ai_special_prob and dist < 25.0:
+		_special(p, SLOT_COMET, Vector2(0, rng.randf_range(-1, 1)), false)
+		return
+	if dist < ai_shoot_range and ang > 15.0:
+		_kick(p, "shoot", rng.randf_range(80.0, 300.0), Vector2(0, rng.randf_range(-1.0, 1.0)), false, false)
+		return
+	if nd < 3.0 and rng.randf() < ai_special_prob:
+		_special(p, SLOT_GHOST, Vector2.ZERO, false)
+		return
+	var ahead := nearest != null and (nearest.pos - p.pos).dot(Vector2(attack_sign(p.team), 0)) > 0 and nd < 3.0
+	if ahead:
+		var mate2 := _open_mate(p)
+		if mate2 != null:
+			_kick_ai_pass(p, mate2)
+			return
+	# 드리블: 골 방향, 가장 가까운 수비수를 피해서
+	var want := (gc - p.pos).normalized()
+	if nearest != null and nd < 5.0:
+		var away := (p.pos - nearest.pos).normalized()
+		want = (want + away * 0.9).normalized()
+	p.ai_move = want
+
+
+func _kick_ai_pass(p: SimPlayer, mate: SimPlayer) -> void:
+	var dv := (mate.pos - p.pos).normalized()
+	_kick(p, "pass", 80.0 if p.pos.distance_to(mate.pos) < 18.0 else 350.0, dv, false, false)
+
+
+func _open_mate(p: SimPlayer) -> SimPlayer:
+	var best: SimPlayer = null
+	var best_score := -INF
+	for q in team_players(p.team, false):
+		if q == p:
+			continue
+		var blocked := false
+		for o in team_players(1 - p.team):
+			if _seg_dist(p.pos, q.pos, o.pos) < 1.5:
+				blocked = true
+		if blocked:
+			continue
+		var s := (q.pos.x - p.pos.x) * attack_sign(p.team) - q.pos.distance_to(p.pos) * 0.2
+		if s > best_score:
+			best_score = s
+			best = q
+	return best
+
+
+func _seg_dist(a: Vector2, b: Vector2, c: Vector2) -> float:
+	var ab := b - a
+	var t := clampf((c - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+	return (a + ab * t).distance_to(c)
+
+
+func _goal_angle(pos: Vector2, team: int) -> float:
+	var gc := goal_center(team)
+	var a1 := (Vector2(gc.x, -goal_hw) - pos)
+	var a2 := (Vector2(gc.x, goal_hw) - pos)
+	return absf(rad_to_deg(a1.angle_to(a2)))
+
+
+func _nearest_opponent(p: SimPlayer) -> SimPlayer:
+	var best: SimPlayer = null
+	var bd := INF
+	for o in team_players(1 - p.team):
+		var d := o.pos.distance_to(p.pos)
+		if d < bd:
+			bd = d
+			best = o
+	return best
+
+
+## 킥오프·재개 준비 중 자리 잡기
+func _ai_positioning(setup: bool) -> void:
+	for p in players:
+		if p.sent_off:
+			continue
+		if p.action == "restart_hold":
+			p.ai_move = Vector2.ZERO
+			continue
+		var tgt: Vector2 = p.gk_target if p.is_gk else p.ai_move
+		if p.is_gk:
+			var g := own_goal(p.team)
+			tgt = Vector2(g.x + attack_sign(p.team) * 1.5, 0.0)
+		else:
+			tgt = _formation_spot(p)
+		_ai_go(p, tgt, 0.3)
+
+
+func _formation_spot(p: SimPlayer) -> Vector2:
+	var sign := attack_sign(p.team)
+	var idx := p.number - 9  # 0 또는 1
+	var spot := Vector2(-sign * (8.0 + idx * 4.0), -6.0 if idx == 0 else 6.0)
+	if phase == Phase.RESTART and not restart.is_empty():
+		var rp: Vector2 = restart["pos"]
+		spot = Vector2(clampf(rp.x - sign * (6.0 + idx * 6.0), -L * 0.45, L * 0.45), clampf(rp.y * 0.5 + (-5.0 if idx == 0 else 5.0), -W * 0.4, W * 0.4))
+		if p.team != restart["team"] and p.pos.distance_to(rp) < 5.0:
+			spot = rp + (p.pos - rp).normalized() * 6.0
+	return spot
+
+
+# ---------------- GK (§4.3) ----------------
+
+func _gk_tick() -> void:
+	for team in 2:
+		var gk := gk_of(team)
+		if gk == null:
+			continue
+		_gk_one(gk)
+
+
+func _gk_one(gk: SimPlayer) -> void:
+	var team := gk.team
+	var g := own_goal(team)
+	var sign := attack_sign(team)
+	var b2 := ball2()
+	var wall := gk.gk_wall_until > tick
+	match gk.gk_state:
+		"DOWN":
+			gk.ai_move = Vector2.ZERO
+			gk.gk_diving = false
+			if tick >= gk.gk_until:
+				gk.gk_state = "RECOVER"
+				gk.gk_until = tick + gk_recover
+			return
+		"RECOVER":
+			if tick >= gk.gk_until:
+				gk.gk_state = "IDLE"
+			_gk_position(gk)
+			return
+		"HOLD":
+			gk.ai_move = Vector2.ZERO
+			if ball.state != Ball.State.HELD or ball.owner_id != gk.id:
+				gk.gk_state = "IDLE"
+				return
+			var held := tick - gk.gk_until
+			var user_gk := team == user_team
+			if (not user_gk and held >= 45) or held >= gk_hold_max:
+				var mate := _open_mate(gk)
+				if mate != null:
+					_kick(gk, "pass", 80.0, (mate.pos - gk.pos).normalized(), false, false)
+				else:
+					_kick(gk, "long", 300.0, Vector2(sign, 0), false, false)
+				gk.gk_state = "IDLE"
+			return
+	# 볼 획득 판정(손): 도달 볼륨
+	if ball.is_loose() and gk.can_touch(tick):
+		var reach := gk_reach_dive if gk.gk_diving else gk_reach_stand
+		if wall:
+			reach = 3.0
+		var hd := gk.pos.distance_to(b2)
+		var hmax := 2.6 if gk.gk_diving else 2.3
+		if hd < reach and ball.pos.z < hmax and in_own_box(team, b2):
+			var spd := ball.vel.length()
+			var incoming_shot: bool = ball.last_touch_team != team and spd > 6.0
+			if ball.special_kind == "comet" and not wall:
+				_gk_punch(gk)
+			elif spd < gk_catch_speed or wall:
+				_gk_catch(gk, incoming_shot)
+			else:
+				_gk_punch(gk)
+			return
+	# 슛 감지 → REACT → MOVE_SAVE
+	var toward := ball.is_loose() and ball.vel.x * -sign > 4.0 and ball.last_touch_team != team
+	if toward:
+		var tx := (g.x - ball.pos.x) / ball.vel.x
+		if tx > 0.0 and tx < 2.0:
+			var cy := ball.pos.y + ball.vel.y * tx
+			if absf(cy) < goal_hw + 1.0:
+				if gk.gk_state in ["IDLE", "APPROACH"]:
+					gk.gk_state = "REACT"
+					gk.gk_until = tick + (0 if wall else gk_reaction)
+				var tline := gk.pos.x
+				var t_at := (tline - ball.pos.x) / ball.vel.x
+				var iy := ball.pos.y + ball.vel.y * maxf(t_at, 0.0)
+				gk.gk_target = Vector2(tline, clampf(iy, -goal_hw - 0.5, goal_hw + 0.5))
+	if gk.gk_state == "REACT":
+		gk.ai_move = Vector2.ZERO
+		if tick >= gk.gk_until:
+			gk.gk_state = "MOVE_SAVE"
+			gk.gk_until = tick + 40
+			if gk.pos.distance_to(gk.gk_target) > 1.0 and not wall:
+				gk.gk_diving = true
+				_emit("dive", {"id": gk.id})
+		return
+	if gk.gk_state == "MOVE_SAVE":
+		var d := gk.gk_target - gk.pos
+		gk.ai_move = d.normalized() if d.length() > 0.1 else Vector2.ZERO
+		if tick >= gk.gk_until or not ball.is_loose():
+			if gk.gk_diving:
+				gk.gk_diving = false
+				gk.gk_state = "DOWN"
+				gk.gk_until = tick + gk_down
+			else:
+				gk.gk_state = "IDLE"
+		return
+	if wall and gk.gk_wall_until == tick + 1:
+		gk.gk_state = "DOWN"
+		gk.gk_until = tick + gk_down
+		return
+	# 박스 안 루즈볼: 상대보다 빨리 닿으면 APPROACH
+	if ball.is_loose() and in_own_box(team, b2):
+		var my_t := gk.pos.distance_to(b2) / gk_speed
+		var opp_t := INF
+		for o in team_players(1 - team, false):
+			opp_t = minf(opp_t, _time_to(o, b2))
+		if my_t < opp_t + 0.1:
+			gk.gk_state = "APPROACH"
+			_ai_go(gk, b2, 0.0)
+			return
+	gk.gk_state = "IDLE"
+	_gk_position(gk)
+
+
+func _gk_position(gk: SimPlayer) -> void:
+	var g := own_goal(gk.team)
+	var b2 := ball2()
+	var dist := b2.distance_to(g)
+	var off := clampf(dist * 0.12, 1.0, 6.0)
+	var dirv := (b2 - g).normalized() if dist > 0.1 else Vector2(attack_sign(gk.team), 0)
+	var tgt := g + dirv * off
+	tgt.y = clampf(tgt.y, -goal_hw - 0.5, goal_hw + 0.5)
+	if gk.gk_wall_until > tick:
+		tgt = g + dirv * 2.0
+	_ai_go(gk, tgt, 0.15)
+
+
+func _gk_catch(gk: SimPlayer, was_shot: bool) -> void:
+	ball.state = Ball.State.HELD
+	ball.owner_id = gk.id
+	ball.vel = Vector3.ZERO
+	ball.curve_accel = Vector2.ZERO
+	ball.curve_ticks = 0
+	ball.special_kind = ""
+	ball.last_touch_team = gk.team
+	ball.last_touch_id = gk.id
+	gk.gk_state = "HOLD"
+	gk.gk_until = tick
+	pass_info = {}
+	curve_watch = {}
+	if gk.gk_diving:
+		gk.gk_diving = false
+	if was_shot:
+		stats["saves"][gk.team] += 1
+		_emit("save", {"id": gk.id, "team": gk.team, "type": "catch"})
+	_emit("control", {"id": gk.id, "team": gk.team})
+
+
+func _gk_punch(gk: SimPlayer) -> void:
+	var sign := attack_sign(gk.team)
+	var out := Vector3(sign * absf(ball.vel.x), ball.vel.y + (3.0 if ball.pos.y >= gk.pos.y else -3.0), absf(ball.vel.z) + 3.0) * 0.5
+	ball.special_kind = ""
+	ball.curve_accel = Vector2.ZERO
+	ball.curve_ticks = 0
+	ball.launch(out)
+	ball.last_touch_team = gk.team
+	ball.last_touch_id = gk.id
+	gk.no_touch_until = tick + 20
+	stats["saves"][gk.team] += 1
+	_emit("save", {"id": gk.id, "team": gk.team, "type": "punch"})
+	if gk.gk_diving:
+		gk.gk_diving = false
+		gk.gk_state = "DOWN"
+		gk.gk_until = tick + gk_down
+
+
+# ---------------- 규칙 (§3) ----------------
+
+func _check_goal(prev: Vector3) -> bool:
+	if not ball.is_loose():
+		return false
+	var line := L * 0.5
+	for sx in [-1.0, 1.0]:
+		var lx: float = sx * (line + ball.r)
+		var was_in: bool = prev.x * sx < lx * sx
+		var now_out: bool = ball.pos.x * sx >= lx * sx
+		if was_in and now_out:
+			var a: float = (lx - prev.x) / (ball.pos.x - prev.x) if ball.pos.x != prev.x else 1.0
+			var y: float = lerpf(prev.y, ball.pos.y, a)
+			var z: float = lerpf(prev.z, ball.pos.z, a)
+			if absf(y) < goal_hw - ball.r and z < goal_h - ball.r:
+				var scorer: int = 0 if sx > 0 else 1
+				_goal(scorer, Vector3(lx, y, z))
+				return true
+	return false
+
+
+func _goal(team: int, at: Vector3) -> void:
+	score[team] += 1
+	ball.state = Ball.State.DEAD
+	ball.pos = Vector3(at.x + signf(at.x) * 1.0, at.y, maxf(at.z, ball.r))
+	ball.vel = Vector3.ZERO
+	_emit("goal", {"team": team, "score": score.duplicate(), "scorer": ball.last_touch_id})
+	kickoff_team = 1 - team
+	phase = Phase.GOAL
+	phase_until = tick + goal_pause
+	_clear_actions()
+	if in_extra:
+		_end("VGOAL")
+
+
+func _check_end_after_goal() -> bool:
+	if in_losstime or clock_ticks <= 0:
+		_regulation_over()
+		return ended or in_extra and phase != Phase.GOAL
+	return false
+
+
+func _check_out() -> bool:
+	if not ball.is_loose():
+		return false
+	var p := ball.pos
+	var line := L * 0.5 + ball.r
+	var side := W * 0.5 + ball.r
+	if absf(p.y) >= side:
+		var team := 1 - ball.last_touch_team if ball.last_touch_team >= 0 else 0
+		_emit("out", {"kind": "throw_in"})
+		_setup_restart("throw_in", team, Vector2(clampf(p.x, -L * 0.5 + 1, L * 0.5 - 1), signf(p.y) * W * 0.5))
+		return true
+	if absf(p.x) >= line:
+		var end_sign := signf(p.x)
+		var defending := 0 if end_sign < 0 else 1
+		var attacking := 1 - defending
+		if ball.last_touch_team == attacking or ball.last_touch_team < 0:
+			_emit("out", {"kind": "goal_kick"})
+			_setup_restart("goal_kick", defending, Vector2(end_sign * (L * 0.5 - 5.0), 0.0))
+		else:
+			_emit("out", {"kind": "corner"})
+			_setup_restart("corner", attacking, Vector2(end_sign * L * 0.5, signf(p.y if p.y != 0 else 1.0) * W * 0.5))
+		return true
+	return false
+
+
+func _clear_actions() -> void:
+	for p in players:
+		p.action = ""
+		p.dashing = false
+		p.gk_diving = false
+		if p.is_gk:
+			p.gk_state = "IDLE"
+	pass_info = {}
+	curve_watch = {}
+	recognizer.cancel_all(0)
+
+
+func _setup_restart(kind: String, team: int, pos: Vector2) -> void:
+	if ended:
+		return
+	_clear_actions()
+	if in_losstime:
+		_regulation_over()
+		if ended or phase == Phase.KICKOFF:
+			return
+	var taker: SimPlayer = null
+	if kind == "goal_kick":
+		taker = gk_of(team)
+	else:
+		var bd := INF
+		for p in team_players(team, false):
+			var d := p.pos.distance_to(pos)
+			if d < bd:
+				bd = d
+				taker = p
+	if taker == null:
+		_end("RESTART_IMPOSSIBLE_POC")
+		return
+	restart = {"kind": kind, "team": team, "pos": pos, "taker": taker.id, "start": tick + restart_setup}
+	phase = Phase.RESTART
+	phase_until = tick + restart_setup
+	taker.pos = pos - Vector2(attack_sign(team) * 0.6, 0.0) if kind != "goal_kick" else pos
+	taker.vel = Vector2.ZERO
+	taker.facing = Vector2(attack_sign(team), 0.0)
+	if kind == "goal_kick":
+		ball.state = Ball.State.HELD
+		taker.gk_state = "HOLD"
+		taker.gk_until = tick + restart_setup
+	else:
+		ball.state = Ball.State.ATTACHED
+		taker.action = "restart_hold"
+		taker.action_until = tick + restart_setup + restart_timeout
+	ball.owner_id = taker.id
+	ball.vel = Vector3.ZERO
+	ball.last_touch_team = team
+	_sync_ball_to_holder()
+	if team == user_team and not taker.is_gk:
+		_set_controlled(taker.id)
+	_emit("restart", {"kind": kind, "team": team})
+
+
+## 재개 키커: 사용자 팀은 입력(킥)으로, 시간 초과 시 자동. AI 팀은 반응 지연 뒤.
+func _restart_hold_tick() -> void:
+	for p in players:
+		if p.action != "restart_hold":
+			continue
+		if holder() != p:
+			p.action = ""
+			continue
+		var waited := tick - int(restart.get("start", tick))
+		var is_user := p.team == user_team and p.id == controlled_id
+		if (not is_user and waited >= ai_reaction) or waited >= restart_timeout:
+			p.action = ""
+			var mate := _open_mate(p)
+			if mate != null:
+				_kick_ai_pass(p, mate)
+			else:
+				_kick(p, "long", 300.0, Vector2(attack_sign(p.team), 0.0), false, false)
+
+
+func _setup_kickoff(team: int) -> void:
+	_clear_actions()
+	phase = Phase.KICKOFF
+	phase_until = tick + restart_setup
+	for p in players:
+		if p.sent_off:
+			continue
+		var sign := attack_sign(p.team)
+		if p.is_gk:
+			p.pos = own_goal(p.team) + Vector2(sign * 1.5, 0.0)
+		else:
+			p.pos = _formation_spot(p)
+		p.vel = Vector2.ZERO
+		p.facing = Vector2(sign, 0.0)
+	var field := team_players(team, false)
+	var taker: SimPlayer = field[0] if not field.is_empty() else null
+	if taker == null:
+		_end("RESTART_IMPOSSIBLE_POC")
+		return
+	taker.pos = Vector2(-attack_sign(team) * 0.5, 0.0)
+	ball.state = Ball.State.ATTACHED
+	ball.owner_id = taker.id
+	ball.pos = Vector3(0, 0, ball.r)
+	ball.vel = Vector3.ZERO
+	ball.last_touch_team = team
+	if user_team >= 0:
+		var mine := taker if team == user_team else team_players(user_team, false)[0]
+		controlled_id = -1
+		_set_controlled(mine.id)
+	_emit("kickoff", {"team": team})
+
+
+func _clock_tick() -> void:
+	if in_losstime:
+		if tick >= losstime_until:
+			_regulation_over()
+		return
+	clock_ticks -= 1
+	if clock_ticks <= 0:
+		clock_ticks = 0
+		if in_extra:
+			_end("EXTRA_DRAW_POC")
+			return
+		in_losstime = true
+		losstime_until = tick + losstime_max
+		_emit("losstime")
+
+
+func _regulation_over() -> void:
+	in_losstime = false
+	if in_extra:
+		_end("EXTRA_DRAW_POC")
+		return
+	if score[0] != score[1]:
+		_end("REGULATION")
+		return
+	in_extra = true
+	clock_ticks = extra_ticks
+	_emit("extra_time")
+	_setup_kickoff(kickoff_team)
+
+
+func _end(reason: String) -> void:
+	if ended:
+		return
+	ended = true
+	end_reason = reason
+	phase = Phase.END
+	ball.vel = Vector3.ZERO
+	_emit("match_end", {"reason": reason, "score": score.duplicate()})
+
+
+## 재현성 확인용 상태 해시(§5)
+func state_hash() -> int:
+	var parts: Array = [tick, score, ball.pos.snapped(Vector3.ONE * 1e-3), ball.state]
+	for p in players:
+		parts.append(p.pos.snapped(Vector2.ONE * 1e-3))
+	return hash(str(parts))
