@@ -81,6 +81,7 @@ var _last_dir: int = 0
 var _last_dir_tick: int = -100
 var _prev_dir: int = 0
 var _possession_team: int = -1
+var _ai_special_next: Array[int] = [0, 0]
 
 
 func _init(p_tuning: Tuning = null, seed_value: int = 1, p_user_team: int = 0) -> void:
@@ -532,6 +533,10 @@ func _start_shoulder(p: SimPlayer) -> void:
 
 
 func _special(p: SimPlayer, mask: int, dv: Vector2, from_user: bool) -> void:
+	if not from_user:
+		if tick < _ai_special_next[p.team]:
+			return
+		_ai_special_next[p.team] = tick + 8 * 60
 	var h := holder()
 	var owned := h != null and h.team == p.team
 	var ok := false
@@ -999,7 +1004,7 @@ func _ai_positioning(setup: bool) -> void:
 	for p in players:
 		if p.sent_off:
 			continue
-		if p.action == "restart_hold":
+		if p.action == "restart_hold" or holder() == p:
 			p.ai_move = Vector2.ZERO
 			continue
 		var tgt: Vector2 = p.gk_target if p.is_gk else p.ai_move
