@@ -61,3 +61,4 @@ tests/sim/tuning_test.gd::test_missing_file_reports_error
 tests/sim/tuning_test.gd::test_missing_key_reports_error
 tests/sim/tuning_test.gd::test_non_integer_is_rejected_by_get_int
 tests/sim/tuning_test.gd::test_spec_values
+tests/view/touch_controls_test.gd::test_role_labels_fit_all_button_sizes

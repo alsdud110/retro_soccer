@@ -188,3 +188,18 @@ func _draw() -> void:
 func _process(_delta: float) -> void:
 	size = get_viewport_rect().size
 	queue_redraw()
+
+
+## 버튼 안 역할 글자가 원 안에 들어가는지(잘림 검사). 글자 폭 < 그 높이에서의 원 현의 길이.
+static func role_labels_fit(scale: float) -> bool:
+	var r := BTN_RADIUS_BASE * scale
+	var rs := maxi(8, int(10 * scale))
+	var y := r * 0.58
+	var chord := 2.0 * sqrt(maxf(r * r - y * y, 0.0)) - 8.0
+	var f: Font = PIXEL
+	for roles in [ATTACK_ROLES, DEFENSE_ROLES]:
+		for k in roles.keys():
+			var w := f.get_string_size(roles[k], HORIZONTAL_ALIGNMENT_LEFT, -1, rs).x
+			if w > chord:
+				return false
+	return true

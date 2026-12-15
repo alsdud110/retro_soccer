@@ -17,6 +17,15 @@ const HAZE := Color(0.74, 0.78, 0.84)   # 먼 곳 대기색(안개·하늘 지�
 const SEAT_W := 0.55   # 좌석 폭(m)
 const ROW_D := 0.8     # 한 줄 깊이(m)
 const STRIP_H := 0.9   # 앉은 사람 띠 높이(m)
+# 관중 아틀라스: 칸 16×32px(좌석 0.55×0.9m), 64칸 × 4프레임 = 1024×128
+const CELL_W := 16
+const CELL_H := 32
+const CROWD_COLS := 64
+const CROWD_FRAMES := 4
+const SEAT_COL := Color(0.12, 0.17, 0.34)
+const SKINS: Array[Color] = [Color(0.96, 0.80, 0.66), Color(0.91, 0.71, 0.56), Color(0.80, 0.58, 0.42), Color(0.58, 0.40, 0.27), Color(0.38, 0.25, 0.17)]
+const HAIRS: Array[Color] = [Color(0.07, 0.05, 0.04), Color(0.18, 0.11, 0.07), Color(0.40, 0.26, 0.14), Color(0.80, 0.64, 0.36), Color(0.62, 0.60, 0.58), Color(0.50, 0.22, 0.09)]
+const NEUTRAL: Array[Color] = [Color(0.93, 0.93, 0.92), Color(0.62, 0.63, 0.65), Color(0.10, 0.10, 0.12), Color(0.14, 0.20, 0.42), Color(0.30, 0.45, 0.68), Color(0.16, 0.36, 0.22), Color(0.50, 0.14, 0.17), Color(0.90, 0.50, 0.16), Color(0.55, 0.75, 0.90), Color(0.78, 0.70, 0.55), Color(0.40, 0.25, 0.50), Color(0.22, 0.22, 0.24), Color(0.12, 0.14, 0.22), Color(0.36, 0.28, 0.20)]
 
 var L: float = 64.0
 var W: float = 40.0
@@ -120,18 +129,19 @@ func _env() -> void:
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 0.75
-	# 그늘이 너무 파랗지 않게 하늘빛 일부를 중립색으로
-	e.ambient_light_color = Color(0.66, 0.65, 0.62)
-	e.ambient_light_sky_contribution = 0.55
+	# 그늘 = 살짝 차가운 중립색(검게 꺼지지 않게, 잔디는 그늘에서도 초록)
+	e.ambient_light_energy = 0.62
+	e.ambient_light_color = Color(0.60, 0.65, 0.72)
+	e.ambient_light_sky_contribution = 0.45
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.tonemap_exposure = 1.0
 	e.tonemap_white = 6.0
 	e.glow_enabled = true
-	e.glow_intensity = 0.35
-	e.glow_bloom = 0.03
+	e.glow_intensity = 0.3
+	e.glow_bloom = 0.02
 	e.adjustment_enabled = true
-	e.adjustment_saturation = 1.0
-	e.adjustment_contrast = 1.05
+	e.adjustment_saturation = 1.02
+	e.adjustment_contrast = 1.06
 	# 옅은 거리 안개: 가까운 잔디는 그대로, 먼 관중석만 살짝 흐리게
 	e.fog_enabled = true
 	e.fog_mode = Environment.FOG_MODE_DEPTH
@@ -147,8 +157,8 @@ func _env() -> void:
 	add_child(we)
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-58, 25, 0)
-	sun.light_color = Color(1.0, 0.95, 0.86)   # 따뜻한 오후 햇빛
-	sun.light_energy = 1.25
+	sun.light_color = Color(1.0, 0.96, 0.89)   # 따뜻한 오후 햇빛(잔디가 누렇게 뜨지 않을 만큼만)
+	sun.light_energy = 1.3
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 70.0
@@ -232,6 +242,10 @@ func _commit_meshes(team_colors: Array) -> void:
 	cm.set_shader_parameter("team_a", team_colors[0])
 	cm.set_shader_parameter("team_b", team_colors[1])
 	cm.set_shader_parameter("haze_col", HAZE)
+	cm.set_shader_parameter("atlas", _crowd_atlas(team_colors[0], team_colors[1]))
+	cm.set_shader_parameter("cols", float(CROWD_COLS))
+	cm.set_shader_parameter("frames", float(CROWD_FRAMES))
+	cm.set_shader_parameter("cell_px", Vector2(CELL_W, CELL_H))
 	crowd_mats.append(cm)
 	_add_mesh(_crowd, cm)
 	var tex := _board_texture()
@@ -259,6 +273,173 @@ func _add_mesh(st: SurfaceTool, m: Material) -> void:
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+
+
+# ---------------------------------------------------------------- 관중 아틀라스
+
+static var _crowd_cache: Dictionary = {}
+
+
+## 픽셀 관중 아틀라스: 칸마다 다른 팬(피부·머리·옷·머플러·깃발), 프레임 4개.
+## 팀 색을 구워 넣으므로 색 조합마다 한 번만 만든다(Image.fill_rect만 써서 빠름).
+func _crowd_atlas(ta: Color, tb: Color) -> ImageTexture:
+	var key := ta.to_html() + tb.to_html()
+	if _crowd_cache.has(key):
+		return _crowd_cache[key]
+	if _crowd_cache.size() >= 6:
+		_crowd_cache.clear()
+	var img := Image.create(CROWD_COLS * CELL_W, CROWD_FRAMES * CELL_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.05, 0.05, 0.07, 0.0))   # 빈 곳: 어두운 색이라 밉맵 가장자리가 그늘처럼 보인다
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1998
+	for c in CROWD_COLS:
+		var fan := _fan_look(rng, c, ta, tb)
+		for fr in CROWD_FRAMES:
+			_draw_fan(img, c * CELL_W, fr * CELL_H, fan, fr)
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_crowd_cache[key] = tex
+	return tex
+
+
+func _fan_look(rng: RandomNumberGenerator, c: int, ta: Color, tb: Color) -> Dictionary:
+	var team := 0 if c < 24 else (1 if c < 48 else -1)
+	var tc: Color = ta if team == 0 else tb
+	var fan := {"empty": c >= CROWD_COLS - 2}
+	fan["skin"] = SKINS[rng.randi() % SKINS.size()]
+	fan["hair"] = HAIRS[rng.randi() % HAIRS.size()]
+	fan["style"] = ["short", "short", "short", "long", "bald", "cap", "beanie"][rng.randi() % 7]
+	if team >= 0:
+		# 팀 색과 대비되는 보조색: 밝은 팀색이면 남색, 어두우면 흰색
+		var trim := Color(0.08, 0.12, 0.3) if tc.get_luminance() > 0.55 else Color(0.95, 0.95, 0.93)
+		var roll := rng.randf()
+		fan["shirt"] = tc if roll < 0.7 else (Color(0.94, 0.94, 0.92) if roll < 0.85 else Color(0.1, 0.1, 0.12))
+		fan["trim"] = trim
+		fan["team"] = tc
+		fan["stripes"] = roll < 0.7 and rng.randf() < 0.15
+		fan["scarf"] = roll >= 0.7 or rng.randf() < 0.3
+		fan["flag"] = rng.randf() < 0.14
+		fan["cap"] = tc if rng.randf() < 0.6 else trim
+	else:
+		fan["shirt"] = NEUTRAL[rng.randi() % NEUTRAL.size()]
+		fan["trim"] = Color(0.9, 0.9, 0.88)
+		fan["team"] = fan["shirt"]
+		fan["stripes"] = false
+		fan["scarf"] = false
+		fan["flag"] = false
+		fan["cap"] = NEUTRAL[rng.randi() % NEUTRAL.size()]
+	return fan
+
+
+## 칸 안 사각형 칠하기(x0..x1, y0..y1 포함, 칸 밖은 잘라냄)
+func _px(img: Image, ox: int, oy: int, x0: int, y0: int, x1: int, y1: int, c: Color) -> void:
+	if x1 < 0 or y1 < 0 or x0 >= CELL_W or y0 >= CELL_H:
+		return
+	var ax := clampi(x0, 0, CELL_W - 1)
+	var ay := clampi(y0, 0, CELL_H - 1)
+	var bx := clampi(x1, 0, CELL_W - 1)
+	var by := clampi(y1, 0, CELL_H - 1)
+	img.fill_rect(Rect2i(ox + ax, oy + ay, bx - ax + 1, by - ay + 1), c)
+
+
+## 한 팬 한 프레임. 0 앉음, 1 박수, 2 일어나 팔 듦, 3 머플러 펼침·깃발·손 흔들기.
+func _draw_fan(img: Image, ox: int, oy: int, fan: Dictionary, fr: int) -> void:
+	# 의자 등받이(사람 양 옆으로 보임)
+	_px(img, ox, oy, 0, 24, 15, 31, SEAT_COL)
+	_px(img, ox, oy, 0, 24, 15, 24, SEAT_COL.lightened(0.3))
+	if fan["empty"]:
+		_px(img, ox, oy, 1, 17, 14, 31, SEAT_COL)
+		_px(img, ox, oy, 1, 17, 14, 17, SEAT_COL.lightened(0.3))
+		_px(img, ox, oy, 1, 18, 1, 31, SEAT_COL.lightened(0.12))
+		return
+	var skin: Color = fan["skin"]
+	var hair: Color = fan["hair"]
+	var shirt: Color = fan["shirt"]
+	var trim: Color = fan["trim"]
+	var tc: Color = fan["team"]
+	var flag: bool = fan["flag"]
+	var scarf: bool = fan["scarf"]
+	var d := -4 if fr >= 2 else 0
+	var lit := shirt.lightened(0.14)
+	var dk := shirt.darkened(0.25)
+	var pole := Color(0.25, 0.24, 0.22)
+	# 팔(몸통 뒤)
+	if fr == 0:
+		for x: int in [1, 13]:
+			_px(img, ox, oy, x, 15, x + 1, 20, dk if x > 8 else lit)
+			_px(img, ox, oy, x, 21, x + 1, 25, skin)
+	elif fr == 1:
+		for x: int in [1, 13]:
+			_px(img, ox, oy, x, 15, x + 1, 19, dk if x > 8 else lit)
+	elif fr == 2 or (fr == 3 and not scarf and not flag):
+		var wide := 1 if fr == 3 else 0
+		for x: int in [1, 13]:
+			var o := -wide if x < 8 else wide
+			_px(img, ox, oy, x + o, 0, x + 1 + o, 5, skin)
+			_px(img, ox, oy, x, 6, x + 1, 11, dk if x > 8 else lit)
+	else:
+		for x: int in [1, 13]:
+			_px(img, ox, oy, x, 3, x + 1, 6, skin)
+			_px(img, ox, oy, x, 7, x + 1, 11, dk if x > 8 else lit)
+	# 몸통: 어깨 + 몸(왼쪽 밝게, 오른쪽 어둡게)
+	_px(img, ox, oy, 2, 14 + d, 13, 15 + d, shirt)
+	_px(img, ox, oy, 3, 16 + d, 12, 31, shirt)
+	_px(img, ox, oy, 2, 14 + d, 4, 31, lit)
+	_px(img, ox, oy, 11, 14 + d, 13, 31, dk)
+	if fan["stripes"]:
+		_px(img, ox, oy, 5, 14 + d, 6, 31, trim)
+		_px(img, ox, oy, 9, 14 + d, 10, 31, trim.darkened(0.15))
+	# 목·얼굴
+	_px(img, ox, oy, 7, 13 + d, 8, 14 + d, skin.darkened(0.15))
+	_px(img, ox, oy, 5, 6 + d, 10, 12 + d, skin)
+	_px(img, ox, oy, 10, 6 + d, 10, 12 + d, skin.darkened(0.15))
+	_px(img, ox, oy, 6, 9 + d, 6, 9 + d, skin.darkened(0.45))
+	_px(img, ox, oy, 9, 9 + d, 9, 9 + d, skin.darkened(0.45))
+	# 머리 모양
+	var capc: Color = fan["cap"]
+	match fan["style"]:
+		"short":
+			_px(img, ox, oy, 5, 5 + d, 10, 7 + d, hair)
+			_px(img, ox, oy, 5, 8 + d, 5, 8 + d, hair)
+			_px(img, ox, oy, 10, 8 + d, 10, 8 + d, hair)
+		"long":
+			_px(img, ox, oy, 5, 5 + d, 10, 7 + d, hair)
+			_px(img, ox, oy, 4, 7 + d, 5, 14 + d, hair)
+			_px(img, ox, oy, 10, 7 + d, 11, 14 + d, hair)
+		"bald":
+			_px(img, ox, oy, 6, 6 + d, 9, 6 + d, skin.lightened(0.15))
+		"cap":
+			_px(img, ox, oy, 5, 4 + d, 10, 7 + d, capc)
+			_px(img, ox, oy, 4, 8 + d, 11, 8 + d, capc.darkened(0.3))
+		"beanie":
+			_px(img, ox, oy, 5, 3 + d, 10, 7 + d, capc)
+			_px(img, ox, oy, 5, 7 + d, 10, 7 + d, trim)
+			_px(img, ox, oy, 7, 2 + d, 8, 2 + d, trim)
+	# 목 머플러(앉아 있을 때)
+	if scarf and fr != 3:
+		_px(img, ox, oy, 4, 13 + d, 11, 15 + d, tc)
+		_px(img, ox, oy, 6, 13 + d, 7, 15 + d, trim)
+		_px(img, ox, oy, 9, 16 + d, 10, 21 + d, tc)
+		_px(img, ox, oy, 9, 18 + d, 10, 18 + d, trim)
+	# 박수: 팔뚝·손이 몸 앞
+	if fr == 1:
+		_px(img, ox, oy, 3, 19, 6, 20, skin.darkened(0.08))
+		_px(img, ox, oy, 9, 19, 12, 20, skin.darkened(0.15))
+		_px(img, ox, oy, 7, 17, 8, 20, skin)
+	# 머리 위로 펼친 머플러(이웃 칸과 이어져 띠처럼 보인다)
+	if fr == 3 and scarf and not flag:
+		_px(img, ox, oy, 0, 1, 15, 3, tc)
+		for x in range(0, 16, 4):
+			_px(img, ox, oy, x, 1, x + 1, 3, trim)
+	# 깃발: 2·3 프레임에서 좌우로 흔든다
+	if flag and fr >= 2:
+		var right := fr == 3
+		var px := 2 if right else 13
+		_px(img, ox, oy, px, 0, px, 12, pole)
+		var fx0 := 3 if right else 2
+		var fx1 := 15 if right else 12
+		_px(img, ox, oy, fx0, 0, fx1, 7, tc)
+		_px(img, ox, oy, fx0, 3, fx1, 4, trim)
 
 
 # ---------------------------------------------------------------- 광고판
@@ -324,8 +505,9 @@ func _boards() -> void:
 ## 계단식 한 층: 디딤판·챌판(콘크리트) + 줄마다 앉은 관중 띠 + 통로 계단·난간.
 ## 반환: (뒤 끝 o, 뒤 끝 y)
 func _tier(hl: float, o_start: float, y_start: float, rows: int, riser: float, haze0: float, haze1: float, shade_rows: int, bias: float, aisle_sp: float) -> Vector2:
-	var tread := Color(0.58, 0.57, 0.55)
-	var rise_c := Color(0.36, 0.36, 0.38)
+	# 관중 사이로 보이는 디딤판·챌판은 어둡게(사람 틈이 그늘처럼 읽히게)
+	var tread := Color(0.40, 0.40, 0.40)
+	var rise_c := Color(0.22, 0.23, 0.27)
 	var aisle_c := Color(0.66, 0.64, 0.6)
 	var nose := Color(0.66, 0.58, 0.36)   # 통로 계단 끝 표시(바랜 노랑)
 	var rail := Color(0.5, 0.51, 0.55)

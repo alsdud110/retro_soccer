@@ -34,6 +34,12 @@ var _setting_btns: Dictionary = {}
 var radar: Radar
 var info: Label
 var root: Control
+var radar_enabled: bool = true
+var _board: PanelContainer
+var _gear: Button
+var _dev: bool = false
+var _dev_taps: int = 0
+var _dev_row: Control
 var settings: Dictionary = {"cam": "NORMAL", "ctrl": "A", "btn": 100, "gfx": "MID", "fps": false}
 
 
@@ -52,7 +58,12 @@ static func panel_style(bg: Color, border: Color, bw: int = 3, radius: int = 6) 
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border
-	s.set_border_width_all(bw)
+	s.set_border_width_all(maxi(1, bw - 1))
+	s.border_width_top = bw + 1
+	s.shadow_color = Color(0, 0, 0, 0.35)
+	s.shadow_size = 6
+	s.shadow_offset = Vector2(0, 3)
+	s.anti_aliasing = true
 	s.set_corner_radius_all(radius)
 	s.content_margin_left = 12
 	s.content_margin_right = 12
@@ -84,6 +95,7 @@ func build(teams: Array) -> void:
 	_build_cutin()
 	# 설정(톱니) 버튼: 작게 우상단
 	var gear := _button("II", 13)
+	_gear = gear
 	gear.custom_minimum_size = Vector2(64, 52)
 	gear.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	gear.position = Vector2(-80, 12)
@@ -95,10 +107,13 @@ func build(teams: Array) -> void:
 	_build_settings()
 	_build_end()
 	_build_title()
+	# 설정 창은 타이틀 위에 그린다
+	root.move_child(_settings, root.get_child_count() - 1)
 
 
 func _build_scoreboard(teams: Array) -> void:
 	var board := PanelContainer.new()
+	_board = board
 	board.add_theme_stylebox_override("panel", panel_style(NAVY, GOLD, 3, 4))
 	board.position = Vector2(14, 12)
 	board.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -184,7 +199,7 @@ func _build_settings() -> void:
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
 	var rows := [
-		["cam", "CAMERA", ["NORMAL", "WIDE"]],
+		["cam", "CAMERA", ["B", "A", "C", "WIDE"]],
 		["ctrl", "CONTROLS", ["A", "B"]],
 		["btn", "BUTTON SIZE", [100, 85, 80]],
 		["gfx", "GRAPHICS", ["LOW", "MID", "HIGH"]],
@@ -209,6 +224,16 @@ func _build_settings() -> void:
 		h.add_child(b)
 		_setting_btns[key] = b
 		v.add_child(h)
+	_dev_row = HBoxContainer.new()
+	var d2 := _button("DEV: 2V2 TEST MATCH", 11)
+	d2.custom_minimum_size = Vector2(440, 48)
+	d2.pressed.connect(func() -> void:
+		_settings.visible = false
+		_title.visible = false
+		start_pressed.emit(3))
+	_dev_row.add_child(d2)
+	_dev_row.visible = false
+	v.add_child(_dev_row)
 	var close := _button("RESUME", 14)
 	close.pressed.connect(func() -> void: _settings.visible = false)
 	v.add_child(close)
@@ -259,43 +284,73 @@ func _build_title() -> void:
 	root.add_child(_title)
 	var bg := ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.color = Color(0.02, 0.03, 0.08, 0.55)
+	bg.color = Color(0.02, 0.03, 0.1, 0.5)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_title.add_child(bg)
+	# 아래쪽 어둡게(버튼 가독성)
+	var grad := TextureRect.new()
+	var gt := GradientTexture2D.new()
+	var g := Gradient.new()
+	g.set_color(0, Color(0, 0, 0, 0))
+	g.set_color(1, Color(0.01, 0.02, 0.07, 0.75))
+	gt.gradient = g
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(0, 1)
+	grad.texture = gt
+	grad.set_anchors_preset(Control.PRESET_FULL_RECT)
+	grad.stretch_mode = TextureRect.STRETCH_SCALE
+	grad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title.add_child(grad)
 	var v := VBoxContainer.new()
-	v.set_anchors_preset(Control.PRESET_CENTER)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", 18)
+	v.add_theme_constant_override("separation", 14)
 	_title.add_child(v)
-	var logo := _label(BOLD, 88, GOLD, 16)
-	logo.text = "RETRO STRIKERS"
-	logo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var logo := TitleLogo.new()
+	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	logo.mouse_filter = Control.MOUSE_FILTER_STOP
+	# 로고 5번 탭 → 개발자 메뉴 표시
+	logo.gui_input.connect(func(ev: InputEvent) -> void:
+		if (ev is InputEventMouseButton and ev.pressed) or (ev is InputEventScreenTouch and ev.pressed):
+			_dev_taps += 1
+			if _dev_taps >= 5:
+				set_dev(true))
 	v.add_child(logo)
-	var sub := _label(PIXEL, 14, CREAM, 4)
-	sub.text = "ARCADE FOOTBALL"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(sub)
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 16)
-	v.add_child(gap)
-	var b11 := _button("11 VS 11", 20)
-	b11.custom_minimum_size = Vector2(360, 76)
+	var b11 := _button("KICK OFF", 20)
+	b11.custom_minimum_size = Vector2(380, 78)
 	b11.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b11.add_theme_stylebox_override("normal", panel_style(Color(0.62, 0.45, 0.06, 0.95), Color(1, 0.88, 0.45), 3, 6))
+	b11.add_theme_color_override("font_color", Color(0.04, 0.06, 0.16))
 	b11.pressed.connect(func() -> void:
 		_title.visible = false
 		start_pressed.emit(11))
 	v.add_child(b11)
-	var b3 := _button("2 VS 2  (TEST)", 13)
-	b3.custom_minimum_size = Vector2(360, 56)
-	b3.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	b3.pressed.connect(func() -> void:
-		_title.visible = false
-		start_pressed.emit(3))
-	v.add_child(b3)
+	var sub := _label(PIXEL, 11, Color(CREAM, 0.75), 3)
+	sub.text = "11 VS 11  ·  KOREA - BRAZIL"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(sub)
+	var sb := _button("SETTINGS", 13)
+	sb.custom_minimum_size = Vector2(260, 52)
+	sb.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	sb.pressed.connect(func() -> void: _settings.visible = true)
+	v.add_child(sb)
 	var center := func() -> void:
 		var vs := root.get_viewport_rect().size
 		v.position = vs * 0.5 - v.size * 0.5
 	v.resized.connect(center)
 	root.resized.connect(center)
+
+
+## 개발자 메뉴(2v2 시험 경기 등). 로고 5회 탭 또는 --dev 로 연다.
+func set_dev(on: bool) -> void:
+	_dev = on
+	if _dev_row != null:
+		_dev_row.visible = on
+
+
+func _show_match_hud(on: bool) -> void:
+	_board.visible = on
+	_gear.visible = on
+	radar.visible = on and radar_enabled
 
 
 func hide_title() -> void:
@@ -317,6 +372,8 @@ func set_clock(secs: int, period: String) -> void:
 
 
 func banner(text: String, color: Color, secs: float = 1.4, size: int = 96) -> void:
+	if _title.visible:
+		return
 	_banner.text = text
 	_banner.add_theme_font_size_override("font_size", size)
 	_banner.add_theme_color_override("font_color", color)
@@ -326,6 +383,8 @@ func banner(text: String, color: Color, secs: float = 1.4, size: int = 96) -> vo
 
 
 func cutin(title: String, sub: String) -> void:
+	if _title.visible:
+		return
 	_cutin_label.text = title
 	_cutin_sub.text = sub
 	_cutin_t = 1.3
@@ -346,6 +405,8 @@ func fit_cutin(max_w: float) -> float:
 
 
 func flash(a: float, color: Color = Color.WHITE) -> void:
+	if _title.visible:
+		return
 	_flash_a = maxf(_flash_a, a)
 	_flash.color = Color(color, _flash_a)
 
@@ -362,6 +423,7 @@ func hide_end() -> void:
 
 func update(delta: float) -> void:
 	var vs := root.get_viewport_rect().size
+	_show_match_hud(not _title.visible)
 	if _banner_t > 0.0:
 		_banner_t -= delta
 		var age := _banner_dur - _banner_t
@@ -385,8 +447,8 @@ func update(delta: float) -> void:
 		_cutin.visible = false
 	_flash_a = maxf(_flash_a - delta * 2.5, 0.0)
 	_flash.color.a = _flash_a
-	radar.size = Vector2(220, 142)
-	radar.position = Vector2(vs.x * 0.5 - 110, vs.y - 152)
+	radar.size = Vector2(150, 97)
+	radar.position = Vector2(vs.x - 150 - 96, 14)
 	if _end_panel.visible:
 		_end_panel.size = Vector2(640, 300)
 		_end_panel.position = vs * 0.5 - _end_panel.size * 0.5

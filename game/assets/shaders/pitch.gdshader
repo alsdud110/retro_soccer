@@ -14,12 +14,14 @@ uniform float arc_r = 5.0;
 uniform float line_w = 0.12;
 uniform float stripes = 12.0;                 // 길이 방향 깎은 줄 수
 uniform vec2 grass_half = vec2(36.0, 23.0);   // 잔디가 끝나는 곳(광고판 뒤)
-uniform vec3 grass_a : source_color = vec3(0.30, 0.43, 0.20);
-uniform vec3 grass_b : source_color = vec3(0.36, 0.50, 0.24);
-uniform vec3 grass_dry : source_color = vec3(0.42, 0.47, 0.25);
-uniform vec3 worn : source_color = vec3(0.36, 0.37, 0.23);
-uniform vec3 apron : source_color = vec3(0.50, 0.34, 0.27);
-uniform vec3 line_col : source_color = vec3(0.90, 0.90, 0.85);
+// 중계 화면 잔디: 맑은 초록(올리브·갈색 기운 줄임), 깎은 줄은 명도 차이로만
+uniform vec3 grass_a : source_color = vec3(0.19, 0.36, 0.12);
+uniform vec3 grass_b : source_color = vec3(0.245, 0.44, 0.155);
+uniform vec3 grass_dry : source_color = vec3(0.30, 0.44, 0.16);   // 마른 곳 = 노란 초록(갈색 아님)
+uniform vec3 worn : source_color = vec3(0.34, 0.40, 0.21);
+uniform vec3 apron : source_color = vec3(0.46, 0.30, 0.24);
+uniform vec3 line_col : source_color = vec3(0.92, 0.93, 0.90);
+uniform float sheen = 0.2;    // 보는 방향에 따른 줄무늬 강조(잔디결 반사)
 
 varying vec3 wpos;
 
@@ -74,11 +76,15 @@ void fragment() {
 	float sw = pitch_l / stripes;
 	float sp = (p.x + hl) / sw;
 	float tri = abs(fract(sp * 0.5) - 0.5) * 2.0;
-	float ew = fwidth(sp) + 0.03;
+	float ew = fwidth(sp) + 0.015;
 	float band = smoothstep(0.5 - ew, 0.5 + ew, tri);
-	vec3 g = mix(grass_a, grass_b, band);
-	g = mix(g, grass_dry, smoothstep(0.45, 0.9, n1) * 0.35);
-	g *= 0.9 + 0.12 * n1 + 0.06 * n2 + 0.1 * (fine - 0.5);
+	// 깎은 방향이 줄마다 반대: 카메라가 x 방향으로 비스듬히 볼수록 대비가 커진다
+	vec3 vdir = normalize(wpos - CAMERA_POSITION_WORLD);
+	float k = 1.0 + sheen * abs(vdir.x);
+	vec3 mid = (grass_a + grass_b) * 0.5;
+	vec3 g = mid + (mix(grass_a, grass_b, band) - mid) * k;
+	g = mix(g, grass_dry, smoothstep(0.5, 0.95, n1) * 0.25);
+	g *= 0.94 + 0.08 * n1 + 0.05 * n2 + 0.08 * (fine - 0.5);
 	// 닳은 곳: 골문 앞·페널티 점·센터 서클
 	float wear = 0.0;
 	for (int s = -1; s <= 1; s += 2) {
@@ -89,7 +95,7 @@ void fragment() {
 	}
 	wear = max(wear, (1.0 - smoothstep(0.4, circle_r * 0.45, length(p))) * 0.6);
 	wear = clamp(wear * (0.5 + 0.8 * n2), 0.0, 1.0);
-	g = mix(g, worn * (0.9 + 0.2 * n3), wear * 0.6);
+	g = mix(g, worn * (0.92 + 0.16 * n3), wear * 0.45);
 	// 광고판 뒤: 트랙
 	bool on_grass = abs(p.x) <= grass_half.x && abs(p.y) <= grass_half.y;
 	if (!on_grass) {

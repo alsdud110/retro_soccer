@@ -22,6 +22,9 @@ var touch: TouchControls
 var hud: Hud
 var sfx: Sfx
 var fx: Fx
+var spfx: SpecialFx
+var _zoom_fov: float = 30.0
+var _zoom_pull: float = 0.55
 var stadium: Stadium
 var cam: Camera3D
 var wide: bool = false
@@ -74,10 +77,14 @@ func _ready() -> void:
 	fx = Fx.new()
 	add_child(fx)
 	fx.cam = cam
+	spfx = SpecialFx.new()
+	add_child(spfx)
+	spfx.sfx = sfx
 	hud = Hud.new()
 	add_child(hud)
 	hud.build(teams)
 	hud.apply_settings(settings)
+	hud.set_dev(_args.has("--dev"))
 	hud.again_pressed.connect(func() -> void: _start(team_size, false))
 	hud.start_pressed.connect(func(n: int) -> void: _start(n, false))
 	hud.settings_changed.connect(_on_setting)
@@ -99,6 +106,7 @@ func _ready() -> void:
 	_apply_all_settings()
 	print("[GAME] boot ok | godot=%s | renderer=%s | os=%s" % [
 		Engine.get_version_info().string, RenderingServer.get_current_rendering_method(), OS.get_name()])
+	print("[GAME] sfx build %.0f ms" % sfx.build_time_ms)
 
 
 ## 경기 생성(모드 전환 시 경기장·선수 다시 만듦)
@@ -119,7 +127,7 @@ func _start(n: int, demo: bool) -> void:
 	_build_actors()
 	hud.radar.L = sim.L
 	hud.radar.W = sim.W
-	hud.radar.visible = n >= 11 and not hud.title_visible()
+	hud.radar_enabled = n >= 11
 	_cam_pos = Vector3(0, 12, sim.W * 0.5 + 20)
 	_apply_all_settings()
 
@@ -145,6 +153,8 @@ func _load_settings() -> void:
 			settings["btn"] = int(a.trim_prefix("--btn="))
 		if a == "--ctrl=B":
 			settings["ctrl"] = "B"
+		if a.begins_with("--cam="):
+			settings["cam"] = a.trim_prefix("--cam=").to_upper()
 
 
 func _on_setting(key: String, value: Variant) -> void:
@@ -159,6 +169,8 @@ func _on_setting(key: String, value: Variant) -> void:
 ## 그래픽 품질: 3D 해상도·그림자·글로우. UI(2D)는 항상 원해상도.
 func _apply_all_settings() -> void:
 	wide = settings["cam"] == "WIDE"
+	if CAM_PRESETS.has(settings["cam"]) and not wide:
+		cam_preset = settings["cam"]
 	if touch != null:
 		touch.scheme_b = settings["ctrl"] == "B"
 		touch.btn_scale = float(settings["btn"]) / 100.0
@@ -256,7 +268,7 @@ func _debug_capture() -> void:
 			print("[GAME] shot %d tick %d score %s fps %d" % [n, sim.tick, str(sim.score), Engine.get_frames_per_second()])
 			if n >= 10:
 				get_tree().quit()
-		if a.begins_with("--screenshot=") and _shot_frames == 240:
+		if a.begins_with("--screenshot=") and _shot_frames == _shot_at():
 			var path := a.trim_prefix("--screenshot=")
 			var err := get_viewport().get_texture().get_image().save_png(path)
 			print("[GAME] screenshot %s err=%d" % [path, err])
@@ -286,30 +298,35 @@ func _consume_events() -> void:
 			"shot":
 				_excite_hold = 1.2
 				if e.get("special", "") == "comet":
-					sfx.play("special_hit", 2.0)
-					_shake = 0.7
-					_hitstop = 0.12
-					_slow(0.45, 0.6)
-					hud.flash(0.55, Color(1, 0.6, 0.2))
-					fx.burst(_v3(sim.ball.pos), SPECIAL_COLORS["comet"], 40, 9.0, 0.2, 0.5, -4.0)
+					spfx.impact("comet", _v3(sim.ball.pos))
+					_impact_feel("comet")
+					hud.flash(0.25, Color(1, 0.6, 0.2))
 			"special":
 				var sp := sim.get_player(int(e["id"]))
 				var sname: String = e["name"]
-				_hitstop = 0.08
 				hud.cutin(SPECIAL_NAMES.get(sname, "SPECIAL"), "%s  No.%d" % [teams[sp.team]["code"], sp.number])
-				hud.flash(0.35, SPECIAL_COLORS.get(sname, Color.WHITE))
-				sfx.play("special", 0.0)
+				hud.flash(0.2, SPECIAL_COLORS.get(sname, Color.WHITE))
 				_models[sp.id].set_flash(1.0)
 				var target := sp
 				if sname == "wall":
 					target = sim.gk_of(sp.team)
 					_models[target.id].set_flash(1.2)
-				fx.burst(Vector3(target.pos.x, 1.0, target.pos.y), SPECIAL_COLORS.get(sname, Color.WHITE), 36, 6.0, 0.16, 0.7, -2.0)
-				_zoom_t = 0.9
+				spfx.start(sname, Vector3(target.pos.x, 0, target.pos.y), teams[sp.team]["kit"]["shirt"])
+				var cp := SpecialFx.camera_profile(sname)
+				_hitstop = float(cp["hitstop"])
+				_zoom_t = float(cp["zoom_secs"])
+				_zoom_fov = float(cp["zoom_fov"])
+				_zoom_pull = float(cp["zoom_pull"])
+				_shake = maxf(_shake, float(cp["shake"]))
+				if float(cp["slowmo_secs"]) > 0.0:
+					_slow(float(cp["slowmo_scale"]), float(cp["slowmo_secs"]))
 				_zoom_target = Vector3(target.pos.x, 1.0, target.pos.y)
 			"save":
 				var gk := sim.get_player(int(e["id"]))
 				sfx.play("catch")
+				if gk.gk_wall_until > sim.tick:
+					spfx.impact("wall", _v3(sim.ball.pos))
+					_impact_feel("wall")
 				sfx.play("crowd_ooh", -1.0)
 				var diving := gk.gk_diving or gk.gk_state == "DOWN"
 				if diving:
@@ -327,6 +344,10 @@ func _consume_events() -> void:
 				hud.banner("POST!", Color(1, 1, 1), 0.9, 72)
 			"tackle_win":
 				sfx.play("tackle", -2.0)
+				var tk := sim.get_player(int(e["id"]))
+				if tk != null and tk.action == "sweep":
+					spfx.impact("sweep", Vector3(tk.pos.x, 0.4, tk.pos.y))
+					_impact_feel("sweep")
 			"goal":
 				var team := int(e["team"])
 				sfx.play("net")
@@ -481,9 +502,9 @@ func _render(delta: float) -> void:
 	var comet := b.special_kind == "comet" and b.is_loose()
 	_ball_mat.set_shader_parameter("glow", 1.0 if comet else 0.0)
 	var fast := b.is_loose() and b.vel.length() > 16.0
-	fx.update_trail(bp, comet or fast, Color(1.0, 0.55, 0.15, 0.9) if comet else Color(1, 1, 1, 0.45), 0.32 if comet else 0.13)
-	if comet and randf() < 0.6:
-		fx.burst(bp, Color(1, 0.6, 0.15), 4, 2.0, 0.22, 0.35, 0.0)
+	spfx.time_scale = _time_scale
+	spfx.ball_trail(b.special_kind, bp, comet)
+	fx.update_trail(bp, fast and not comet, Color(1, 1, 1, 0.45), 0.13)
 	# 표시
 	var me := sim.controlled()
 	_cursor.visible = me != null and not me.sent_off
@@ -531,64 +552,72 @@ func _render(delta: float) -> void:
 
 
 func _effects(delta: float) -> void:
-	_echo_t -= delta
-	if _echo_t > 0.0:
-		return
-	_echo_t = 0.06
 	for i in sim.players.size():
 		var p := sim.players[i]
+		if p.is_gk and p.gk_wall_until > sim.tick:
+			spfx.update_actor("wall", _models[i], Vector3(p.pos.x, 0, p.pos.y), delta)
 		if sim.tick >= p.action_until:
 			continue
-		match p.action:
-			"ghost":
-				fx.echo(_models[i], SPECIAL_COLORS["ghost"], 0.4)
-			"comet":
-				fx.echo(_models[i], SPECIAL_COLORS["comet"], 0.3)
-				fx.burst(Vector3(p.pos.x, 0.3, p.pos.y), Color(1, 0.7, 0.2), 6, 3.0, 0.14, 0.4, 2.0)
-			"sweep":
-				fx.echo(_models[i], SPECIAL_COLORS["sweep"], 0.3)
-	for i in sim.players.size():
-		var g := sim.players[i]
-		if g.is_gk and g.gk_wall_until > sim.tick:
-			fx.burst(Vector3(g.pos.x, 1.2, g.pos.y), SPECIAL_COLORS["wall"], 5, 2.5, 0.16, 0.5, 1.0)
+		if p.action in ["comet", "ghost", "sweep"]:
+			spfx.update_actor(p.action, _models[i], Vector3(p.pos.x, 0, p.pos.y), delta)
 
 
-## 원작풍 사이드뷰: 관중석 쪽에서 내려다보며 볼을 가로로 추적
+func _impact_feel(kind: String) -> void:
+	var p := SpecialFx.camera_profile(kind)
+	_shake = maxf(_shake, float(p["impact_shake"]))
+	_hitstop = float(p["impact_hitstop"])
+	if float(p["impact_slowmo_secs"]) > 0.0:
+		_slow(float(p["impact_slowmo_scale"]), float(p["impact_slowmo_secs"]))
+
+
+## 카메라 후보(사이드뷰). hgt=높이, dist=터치라인 쪽 거리, fov, tilt_ahead=시선을 공보다 얼마나 앞(골 방향)으로.
+## A: 근접 중계(2차 값)  B: 중거리 중계(기본)  C: 고공 망원(원작 와이드 사이드뷰풍, 원근 평탄)
+const CAM_PRESETS := {
+	"A": {"hgt": 9.5, "dist": 20.0, "fov": 38.0, "ahead": 4.0, "zfollow": 0.8},
+	"B": {"hgt": 12.5, "dist": 22.0, "fov": 36.0, "ahead": 6.0, "zfollow": 0.8},
+	"C": {"hgt": 19.0, "dist": 30.0, "fov": 28.0, "ahead": 7.0, "zfollow": 0.8},
+	"WIDE": {"hgt": 17.0, "dist": 33.0, "fov": 36.0, "ahead": 6.0, "zfollow": 0.7},
+}
+var cam_preset: String = "B"
+var _cam_ahead: float = 0.0
+
+
 func _camera(delta: float) -> void:
 	var b := sim.ball
-	var lead := Vector3(clampf(b.vel.x * 0.35, -5, 5), 0, 0)
-	var fx_ := clampf(b.pos.x + lead.x, -sim.L * 0.5 + 9.0, sim.L * 0.5 - 9.0)
-	var fz := clampf(b.pos.y * 0.45, -7.0, 7.0)
-	var hgt := 7.8
-	var dist := 17.0
-	if wide:
-		hgt = 13.0
-		dist = 27.0
-	if sim.full:
-		# 22명: 조금 높고 멀리, 폭 방향 추적 범위 확대
-		fz = clampf(b.pos.y * 0.55, -sim.W * 0.3, sim.W * 0.3)
-		hgt = 9.5 if not wide else 15.0
-		dist = 20.0 if not wide else 30.0
-	if b.pos.z > 3.0:
-		hgt += 2.0
-		dist += 3.0
-	var want_look := Vector3(fx_, 1.1, fz - 2.5)
+	var pr: Dictionary = CAM_PRESETS["WIDE" if wide else cam_preset]
+	if not sim.full:
+		pr = {"hgt": 7.8 if not wide else 13.0, "dist": 17.0 if not wide else 27.0, "fov": 36.0, "ahead": 2.0, "zfollow": 0.45}
+	# 공격 방향으로 시야를 열어 패스 경로가 보이게: 볼 보유 팀의 공격 방향(부드럽게)
+	var h := sim.holder()
+	var dir_x := 0.0
+	if h != null:
+		dir_x = 1.0 if h.team == 0 else -1.0
+	elif b.vel.length() > 3.0:
+		dir_x = signf(b.vel.x)
+	_cam_ahead = lerpf(_cam_ahead, dir_x * float(pr["ahead"]), clampf(delta * 1.2, 0.0, 1.0))
+	var fx_ := clampf(b.pos.x + _cam_ahead, -sim.L * 0.5 + 10.0, sim.L * 0.5 - 10.0)
+	var fz := clampf(b.pos.y * float(pr["zfollow"]), -sim.W * 0.4, sim.W * 0.4)
+	var hgt: float = pr["hgt"]
+	var dist: float = pr["dist"]
+	var fov: float = pr["fov"]
+	var want_look := Vector3(fx_, 0.8, fz - 1.5)
 	var want_pos := Vector3(fx_, hgt, fz + dist)
-	var fov := 36.0
 	if _zoom_t > 0.0:
+		# 연출 줌은 약하게(시야 유지)
 		_zoom_t -= delta
 		var k := clampf(_zoom_t / 0.4, 0.0, 1.0)
-		want_look = want_look.lerp(_zoom_target, 0.8 * k)
-		want_pos = want_pos.lerp(_zoom_target + Vector3(0, 5.5, 11.0), 0.55 * k)
-		fov = lerpf(36.0, 30.0, k)
-	var rate := clampf(delta * 3.2, 0.0, 1.0)
+		want_look = want_look.lerp(_zoom_target, minf(_zoom_pull, 0.5) * k)
+		fov = lerpf(fov, maxf(_zoom_fov, fov * 0.8), k)
+	# 데드존 + 부드러운 추적(작은 공 움직임엔 카메라가 덜 흔들림)
+	var rate := clampf(delta * 2.6, 0.0, 1.0)
 	_cam_pos = _cam_pos.lerp(want_pos, rate)
 	_cam_look = _cam_look.lerp(want_look, rate)
 	cam.fov = lerpf(cam.fov, fov, rate)
 	var shake := Vector3.ZERO
 	if _shake > 0.0:
-		_shake = maxf(_shake - delta, 0.0)
-		shake = Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * 0.5
+		_shake = maxf(_shake - delta * 1.5, 0.0)
+		var amp := minf(_shake, 0.35) * 0.35
+		shake = Vector3(sin(Time.get_ticks_msec() * 0.07), cos(Time.get_ticks_msec() * 0.09), 0) * amp
 	cam.look_at_from_position(_cam_pos + shake, _cam_look, Vector3.UP)
 
 
@@ -608,3 +637,10 @@ func _update_radar() -> void:
 	r.ball_pos = Vector2(sim.ball.pos.x, sim.ball.pos.y)
 	r.view_rect = Rect2(Vector2(_cam_look.x - 22.0, _cam_look.z - 14.0), Vector2(44.0, 24.0))
 	r.queue_redraw()
+
+
+func _shot_at() -> int:
+	for a in _args:
+		if a.begins_with("--shot-frame="):
+			return int(a.trim_prefix("--shot-frame="))
+	return 240

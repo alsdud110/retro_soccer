@@ -85,6 +85,15 @@ func _build_all() -> void:
 	streams["crowd_ooh"] = _to_stream(_gen_ooh(), 0.85)
 	streams["special"] = _to_stream(_gen_special(), 0.75)
 	streams["special_hit"] = _to_stream(_gen_special_hit(), 0.95)
+	# 필살기별 고유음(기동 + 타격)
+	streams["sp_comet_start"] = _to_stream(_gen_comet_start(), 0.8)
+	streams["sp_comet_hit"] = _to_stream(_gen_comet_hit(), 0.97)
+	streams["sp_ghost_start"] = _to_stream(_gen_ghost_start(), 0.7)
+	streams["sp_ghost_hit"] = _to_stream(_gen_ghost_hit(), 0.6)
+	streams["sp_sweep_start"] = _to_stream(_gen_sweep_start(), 0.8)
+	streams["sp_sweep_hit"] = _to_stream(_gen_sweep_hit(), 0.92)
+	streams["sp_wall_start"] = _to_stream(_gen_wall_start(), 0.75)
+	streams["sp_wall_hit"] = _to_stream(_gen_wall_hit(), 0.92)
 
 
 func _n(dur: float) -> int:
@@ -408,6 +417,205 @@ func _gen_special_hit() -> PackedFloat32Array:
 		var boom: float = sin(ph) * exp(-t * 7.0)
 		var env: float = minf(t / 0.003, 1.0) * minf((dur - t) / 0.05, 1.0)
 		buf[i] = tanh((whoosh + boom) * 1.6) * env
+	return buf
+
+
+## 혜성 충전: 열리는 저역 필터의 불길 노이즈 + 오르는 톱니 + 끝의 '칭'
+func _gen_comet_start() -> PackedFloat32Array:
+	var dur: float = 0.45
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var lo: float = 0.0
+	var bp: float = 0.0
+	var ph: float = 0.0
+	for i: int in n:
+		var t: float = float(i) / RATE
+		var u: float = t / dur
+		var fc: float = 250.0 + 2800.0 * u * u
+		var sf: float = 2.0 * sin(PI * fc / RATE)
+		var hi: float = _noise() - lo - 0.5 * bp
+		bp += sf * hi
+		lo += sf * bp
+		# 불꽃 탁탁: 드문 임펄스
+		var crack: float = _noise() * 1.5 if _rng.randf() < 0.004 + 0.01 * u else 0.0
+		ph = fmod(ph + (110.0 * pow(4.0, u)) / RATE, 1.0)
+		var saw: float = ph * 2.0 - 1.0
+		var shing: float = sin(TAU_F * 2350.0 * t) * smoothstep(0.75, 0.9, u) * 0.35
+		var env: float = minf(t / 0.02, 1.0) * minf((dur - t) / 0.03, 1.0) * (0.4 + 0.6 * u)
+		buf[i] = tanh((lo * 0.9 + bp * 0.3 + crack + saw * 0.3 + shing) * 1.3) * env
+	return buf
+
+
+## 혜성 발사: 깊은 붐(급강하 사인) + 폭발 노이즈 + 잔불 탁탁 꼬리
+func _gen_comet_hit() -> PackedFloat32Array:
+	var dur: float = 0.75
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var lo: float = 0.0
+	var bp: float = 0.0
+	var ph: float = 0.0
+	for i: int in n:
+		var t: float = float(i) / RATE
+		var u: float = t / dur
+		ph += TAU_F * (38.0 + 160.0 * exp(-t * 22.0)) / RATE
+		var boom: float = sin(ph) * exp(-t * 4.5)
+		var fc: float = 300.0 + 4200.0 * exp(-t * 9.0)
+		var sf: float = 2.0 * sin(PI * fc / RATE)
+		var hi: float = _noise() - lo - 0.55 * bp
+		bp += sf * hi
+		lo += sf * bp
+		var blast: float = (lo * 0.6 + bp * 0.7) * exp(-t * 6.0)
+		var ember: float = _noise() * 0.8 * exp(-t * 3.0) if _rng.randf() < 0.012 * (1.0 - u) else 0.0
+		var env: float = minf(t / 0.002, 1.0) * minf((dur - t) / 0.05, 1.0)
+		buf[i] = tanh((boom * 1.2 + blast + ember) * 1.8) * env
+	return buf
+
+
+## 유령 기동: 위로 쓸리는 숨결 노이즈 + 흔들리는 유리 화음(가볍고 서늘하게)
+func _gen_ghost_start() -> PackedFloat32Array:
+	var dur: float = 0.55
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var lo: float = 0.0
+	var bp: float = 0.0
+	var fr: Array[float] = [1318.5, 1975.5, 2637.0]
+	for i: int in n:
+		var t: float = float(i) / RATE
+		var u: float = t / dur
+		var fc: float = 1200.0 + 4200.0 * u
+		var sf: float = 2.0 * sin(PI * fc / RATE)
+		var hi: float = _noise() - lo - 0.25 * bp
+		bp += sf * hi
+		lo += sf * bp
+		var air: float = bp * 0.35 * sin(PI * u)
+		var chime: float = 0.0
+		for k: int in 3:
+			var vib: float = 1.0 + 0.006 * sin(TAU_F * (5.0 + k) * t)
+			chime += sin(TAU_F * fr[k] * vib * t + float(k)) / float(k + 1)
+		var cenv: float = smoothstep(0.0, 0.35, u) * pow(1.0 - u, 1.2)
+		var env: float = minf(t / 0.01, 1.0) * minf((dur - t) / 0.04, 1.0)
+		buf[i] = (air + chime * 0.3 * cenv) * env
+	return buf
+
+
+## 유령 회피: 아래로 미끄러지는 두 사인 + 링모듈 반짝
+func _gen_ghost_hit() -> PackedFloat32Array:
+	var dur: float = 0.35
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var p1: float = 0.0
+	var p2: float = 0.0
+	for i: int in n:
+		var t: float = float(i) / RATE
+		p1 += TAU_F * (1800.0 * exp(-t * 4.0) + 500.0) / RATE
+		p2 += TAU_F * (2400.0 * exp(-t * 5.0) + 700.0) / RATE
+		var s: float = sin(p1) * 0.6 + sin(p2) * 0.4
+		s *= 0.6 + 0.4 * sin(TAU_F * 60.0 * t)
+		var env: float = minf(t / 0.005, 1.0) * exp(-t * 9.0)
+		buf[i] = s * env
+	return buf
+
+
+## 회오리 기동: LFO 로 중심 주파수가 빙빙 도는 바람 노이즈(점점 빨라짐)
+func _gen_sweep_start() -> PackedFloat32Array:
+	var dur: float = 0.55
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var lo: float = 0.0
+	var bp: float = 0.0
+	var lfo: float = 0.0
+	var lp: float = 0.0
+	for i: int in n:
+		var t: float = float(i) / RATE
+		var u: float = t / dur
+		lfo += TAU_F * (6.0 + 16.0 * u) / RATE
+		var fc: float = 700.0 + 1500.0 * (0.5 + 0.5 * sin(lfo)) + 900.0 * u
+		var sf: float = 2.0 * sin(PI * fc / RATE)
+		var hi: float = _noise() - lo - 0.3 * bp
+		bp += sf * hi
+		lo += sf * bp
+		lp += 0.08 * (_noise() - lp)
+		var env: float = smoothstep(0.0, 0.25, u) * minf((dur - t) / 0.08, 1.0)
+		buf[i] = (bp * 0.8 + lp * 1.5) * env
+	return buf
+
+
+## 회오리 적중: 날카로운 베기 '샥' + 둔탁한 쿵 + 짧은 흙 긁힘
+func _gen_sweep_hit() -> PackedFloat32Array:
+	var dur: float = 0.38
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var lo: float = 0.0
+	var bp: float = 0.0
+	var ph: float = 0.0
+	var lp: float = 0.0
+	var sf: float = 2.0 * sin(PI * 4200.0 / RATE)
+	for i: int in n:
+		var t: float = float(i) / RATE
+		var x: float = _noise()
+		var hi: float = x - lo - 0.4 * bp
+		bp += sf * hi
+		lo += sf * bp
+		var slash: float = hi * exp(-t * 35.0) * 0.6
+		ph += TAU_F * (55.0 + 90.0 * exp(-t * 30.0)) / RATE
+		var thud: float = sin(ph) * exp(-t * 14.0)
+		lp += 0.15 * (x - lp)
+		var grit: float = lp * exp(-t * 10.0) * (0.5 + 0.5 * sin(TAU_F * 70.0 * t))
+		var env: float = minf(t / 0.002, 1.0) * minf((dur - t) / 0.04, 1.0)
+		buf[i] = tanh((slash + thud * 1.1 + grit) * 1.6) * env
+	return buf
+
+
+## 방패 기동: 열리는 필터의 5도 화음 톱니 + 전기 웅웅 + 상승음
+func _gen_wall_start() -> PackedFloat32Array:
+	var dur: float = 0.5
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var pa: float = 0.0
+	var pb: float = 0.0
+	var pc: float = 0.0
+	var lp: float = 0.0
+	for i: int in n:
+		var t: float = float(i) / RATE
+		var u: float = t / dur
+		pa = fmod(pa + 110.0 / RATE, 1.0)
+		pb = fmod(pb + 165.0 / RATE, 1.0)
+		var saw: float = (pa * 2.0 - 1.0) + (pb * 2.0 - 1.0) * 0.7
+		var k: float = 0.03 + 0.35 * u
+		lp += k * (saw - lp)
+		var buzz: float = (1.0 if fmod(t * 120.0, 1.0) < 0.5 else -1.0) * 0.12
+		pc += TAU_F * (440.0 + 440.0 * u * u) / RATE
+		var rise: float = sin(pc) * 0.25 * u
+		var env: float = minf(t / 0.03, 1.0) * minf((dur - t) / 0.06, 1.0)
+		buf[i] = tanh((lp + buzz + rise) * 1.2) * env
+	return buf
+
+
+## 방패 막기: 쇳소리 '쨍'(낮은 비조화 배음, 긴 여운) + 충격 노이즈 + 저음 쿵
+func _gen_wall_hit() -> PackedFloat32Array:
+	var dur: float = 0.8
+	var n: int = _n(dur)
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+	var fr: Array[float] = [392.0, 1010.0, 1563.0, 2219.0, 2950.0, 3810.0]
+	var am: Array[float] = [1.0, 0.8, 0.6, 0.45, 0.3, 0.2]
+	var dc: Array[float] = [4.0, 6.0, 8.0, 11.0, 15.0, 20.0]
+	for i: int in n:
+		var t: float = float(i) / RATE
+		var s: float = 0.0
+		for k: int in 6:
+			s += am[k] * exp(-t * dc[k]) * sin(TAU_F * fr[k] * t * (1.0 + 0.002 * sin(TAU_F * 6.0 * t)))
+		s += _noise() * exp(-t * 120.0) * 1.2
+		s += sin(TAU_F * (70.0 + 50.0 * exp(-t * 40.0)) * t) * exp(-t * 18.0) * 0.9
+		var env: float = minf(t / 0.001, 1.0) * minf((dur - t) / 0.06, 1.0)
+		buf[i] = tanh(s * 0.9) * env
 	return buf
 
 
